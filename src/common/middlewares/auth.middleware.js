@@ -1,0 +1,65 @@
+import jwt from 'jsonwebtoken'
+import prisma from '../../config/db.js'
+
+export const authenticate = async (req, res, next) => {
+	const header = req.headers.authorization
+
+	if (!header?.startsWith('Bearer ')) {
+		return res.status(401).json({
+			success: false,
+			message: 'Authentication required',
+		})
+	}
+
+	let decoded
+
+	try {
+		decoded = jwt.verify(header.split(' ')[1], process.env.JWT_SECRET, {
+			algorithms: ['HS256'],
+		})
+	} catch {
+		return res.status(401).json({
+			success: false,
+			message: 'Invalid or expired token',
+		})
+	}
+
+	try {
+		const user = await prisma.user.findUnique({
+			where: { id: decoded.userId },
+			select: {
+				id: true,
+				firstName: true,
+				lastName: true,
+				email: true,
+				role: true,
+				isActive: true,
+			},
+		})
+
+		if (!user || !user.isActive) {
+			return res.status(401).json({
+				success: false,
+				message: 'Account unavailable',
+			})
+		}
+
+		req.user = user
+		next()
+	} catch (error) {
+		next(error)
+	}
+}
+
+export const authorize = (...roles) => {
+	return (req, res, next) => {
+		if (!req.user || !roles.includes(req.user.role)) {
+			return res.status(403).json({
+				success: false,
+				message: 'Access denied',
+			})
+		}
+
+		next()
+	}
+}

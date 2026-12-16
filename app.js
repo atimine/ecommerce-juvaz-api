@@ -1,0 +1,32 @@
+import cors from 'cors'
+import dotenv from 'dotenv'
+import express from 'express'
+import helmet from 'helmet'
+import morgan from 'morgan'
+import { errorHandler } from './src/common/middlewares/error.middleware.js'
+import authRoutes from './src/modules/auth/auth.routes.js'
+
+dotenv.config()
+
+const PORT = process.env.PORT || 5000
+const app = express()
+
+app.use(helmet())
+app.use(cors())
+app.use(express.json())
+app.use(morgan('dev'))
+
+app.use('/api/auth', authRoutes)
+
+app.get('/api/health', (req, res) => {
+	res.json({
+		success: true,
+		message: 'Juvaz API is running',
+	})
+})
+
+app.use(errorHandler)
+
+app.listen(PORT, () => {
+	console.log(`Server running on port ${PORT}`)
+})
