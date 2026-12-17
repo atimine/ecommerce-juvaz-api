@@ -4,6 +4,7 @@ import express from 'express'
 import helmet from 'helmet'
 import morgan from 'morgan'
 import { errorHandler } from './src/common/middlewares/error.middleware.js'
+import adminRoutes from './src/modules/admin/admin.routes.js'
 import authRoutes from './src/modules/auth/auth.routes.js'
 import cartRoutes from './src/modules/cart/cart.routes.js'
 import categoryRoutes from './src/modules/categories/category.routes.js'
@@ -29,6 +30,7 @@ app.use('/api/cart', cartRoutes)
 app.use('/api/users', userRoutes)
 app.use('/api/orders', orderRoutes)
 app.use('/api/inventory', inventoryRoutes)
+app.use('/api/admin', adminRoutes)
 
 app.use(
 	'/uploads',
