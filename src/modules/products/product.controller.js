@@ -1,7 +1,13 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import sharp from 'sharp'
 import { z } from 'zod'
 import prisma from '../../config/db.js'
 import {
 	createProductSchema,
+	productQuerySchema,
+	updateImageSchema,
 	updateProductSchema,
 } from './product.validation.js'
 
@@ -51,22 +57,71 @@ const handleError = (error, res, next) => {
 // GET ALL PRODUCTS
 export const getProducts = async (req, res, next) => {
 	try {
-		const page = idSchema.parse(req.query.page ?? 1)
-		const limit = Math.min(idSchema.parse(req.query.limit ?? 20), 100)
+		const { search, lang, categoryId, featured, inStock, sort, page, limit } =
+			productQuerySchema.parse(req.query)
 
-		const products = await prisma.product.findMany({
-			where: publicFilter,
-			include: publicInclude,
-			skip: (page - 1) * limit,
-			take: limit,
-			orderBy: { createdAt: 'desc' },
-		})
+		const where = { ...publicFilter }
 
-		const total = await prisma.product.count({
-			where: publicFilter,
-		})
+		// MULTILINGUAL SEARCH
+		if (search) {
+			const languages = lang ? [lang] : ['uz', 'en', 'ru']
 
-		res.json({
+			where.OR = languages.flatMap(language => [
+				{
+					name: {
+						path: [language],
+						string_contains: search,
+						mode: 'insensitive',
+					},
+				},
+				{
+					description: {
+						path: [language],
+						string_contains: search,
+						mode: 'insensitive',
+					},
+				},
+			])
+		}
+
+		// CATEGORY
+		if (categoryId) {
+			where.categoryId = categoryId
+		}
+
+		// FEATURED
+		if (featured !== undefined) {
+			where.isFeatured = featured === 'true'
+		}
+
+		// STOCK
+		if (inStock !== undefined) {
+			const availableVariant = {
+				isActive: true,
+				stock: { gt: 0 },
+			}
+
+			where.variants =
+				inStock === 'true'
+					? { some: availableVariant }
+					: { none: availableVariant }
+		}
+
+		// SORTING
+		const direction = sort === 'oldest' ? 'asc' : 'desc'
+
+		const [products, total] = await prisma.$transaction([
+			prisma.product.findMany({
+				where,
+				include: publicInclude,
+				skip: (page - 1) * limit,
+				take: limit,
+				orderBy: [{ createdAt: direction }, { id: direction }],
+			}),
+			prisma.product.count({ where }),
+		])
+
+		return res.json({
 			success: true,
 			data: products,
 			pagination: {
@@ -167,6 +222,183 @@ export const deleteProduct = async (req, res, next) => {
 			message: 'Product deleted successfully',
 		})
 	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+export const uploadProductImage = async (req, res, next) => {
+	try {
+		const productId = idSchema.parse(req.params.id)
+
+		if (!req.file) {
+			return res.status(400).json({
+				success: false,
+				message: 'Image is required',
+			})
+		}
+
+		const product = await prisma.product.findUnique({
+			where: { id: productId },
+		})
+
+		if (!product) {
+			return res.status(404).json({
+				success: false,
+				message: 'Product not found',
+			})
+		}
+
+		let buffer
+
+		try {
+			const image = sharp(req.file.buffer, {
+				limitInputPixels: 20000000,
+			})
+
+			const metadata = await image.metadata()
+
+			if (!['jpeg', 'png', 'webp'].includes(metadata.format)) {
+				throw new Error('Unsupported format')
+			}
+
+			buffer = await image
+				.rotate()
+				.resize({
+					width: 1200,
+					height: 1200,
+					fit: 'inside',
+					withoutEnlargement: true,
+				})
+				.webp({ quality: 85 })
+				.toBuffer()
+		} catch {
+			return res.status(400).json({
+				success: false,
+				message: 'Invalid or unsupported image',
+			})
+		}
+
+		const folder = path.resolve('uploads/products')
+		const filename = `${randomUUID()}.webp`
+		const filepath = path.join(folder, filename)
+
+		await mkdir(folder, { recursive: true })
+		await writeFile(filepath, buffer, { flag: 'wx' })
+
+		let image
+
+		try {
+			image = await prisma.productImage.create({
+				data: {
+					productId,
+					url: `/uploads/products/${filename}`,
+				},
+			})
+		} catch (error) {
+			await unlink(filepath).catch(console.error)
+			throw error
+		}
+
+		return res.status(201).json({
+			success: true,
+			data: image,
+		})
+	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+// UPDATE IMAGE
+export const updateProductImage = async (req, res, next) => {
+	try {
+		const productId = idSchema.parse(req.params.id)
+		const id = idSchema.parse(req.params.imageId)
+		const data = updateImageSchema.parse(req.body)
+
+		const image = await prisma.$transaction(
+			async tx => {
+				const existing = await tx.productImage.findFirst({
+					where: { id, productId },
+				})
+
+				if (!existing) return null
+
+				if (data.isPrimary === true) {
+					await tx.productImage.updateMany({
+						where: { productId, isPrimary: true },
+						data: { isPrimary: false },
+					})
+				}
+
+				return tx.productImage.update({
+					where: { id, productId },
+					data,
+				})
+			},
+			{
+				isolationLevel: 'Serializable',
+			},
+		)
+
+		if (!image) {
+			return res.status(404).json({
+				success: false,
+				message: 'Image not found',
+			})
+		}
+
+		return res.json({
+			success: true,
+			data: image,
+		})
+	} catch (error) {
+		if (error.code === 'P2034') {
+			return res.status(409).json({
+				success: false,
+				message: 'Concurrent update. Please retry.',
+			})
+		}
+
+		handleError(error, res, next)
+	}
+}
+
+// DELETE IMAGE
+export const deleteProductImage = async (req, res, next) => {
+	try {
+		const productId = idSchema.parse(req.params.id)
+		const id = idSchema.parse(req.params.imageId)
+
+		const image = await prisma.productImage.delete({
+			where: { id, productId },
+		})
+
+		// Delete only locally generated image files
+		if (/^\/uploads\/products\/[a-f0-9-]{36}\.webp$/i.test(image.url)) {
+			const filepath = path.resolve(
+				'uploads/products',
+				path.basename(image.url),
+			)
+
+			await unlink(filepath).catch(error => {
+				if (error.code !== 'ENOENT') {
+					console.error(error)
+				}
+			})
+		}
+
+		return res.json({
+			success: true,
+			message: 'Image deleted successfully',
+		})
+	} catch (error) {
+		if (error.code === 'P2025') {
+			return res.status(404).json({
+				success: false,
+				message: 'Image not found',
+			})
+		}
+
 		handleError(error, res, next)
 	}
 }

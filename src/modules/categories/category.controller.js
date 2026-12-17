@@ -1,10 +1,11 @@
 import { z } from 'zod'
+import { localizedString } from '../../common/validators/localization.js'
 import prisma from '../../config/db.js'
 
 const schema = z.object({
-	name: z.string().trim().min(2).max(100),
+	name: localizedString,
 	slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-	description: z.string().optional(),
+	description: localizedString.optional(),
 	image: z.string().optional(),
 	parentId: z.number().int().positive().nullable().optional(),
 	isActive: z.boolean().optional(),

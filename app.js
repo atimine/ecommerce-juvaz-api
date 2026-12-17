@@ -22,6 +22,14 @@ app.use('/api/auth', authRoutes)
 app.use('/api/categories', categoryRoutes)
 app.use('/api/products', productRoutes)
 
+app.use(
+	'/uploads',
+	express.static('uploads', {
+		setHeaders: res => {
+			res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+		},
+	}),
+)
 app.use(errorHandler)
 
 app.listen(PORT, () => {
