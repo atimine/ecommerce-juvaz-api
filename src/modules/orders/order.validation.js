@@ -15,3 +15,23 @@ export const orderQuerySchema = z.object({
 	page: z.coerce.number().int().min(1).max(100000).default(1),
 	limit: z.coerce.number().int().min(1).max(100).default(20),
 })
+
+export const orderStatusSchema = z.enum([
+	'PENDING',
+	'CONFIRMED',
+	'PROCESSING',
+	'SHIPPED',
+	'DELIVERED',
+	'CANCELLED',
+])
+
+export const updateOrderStatusSchema = z
+	.object({
+		status: orderStatusSchema,
+	})
+	.strict()
+
+export const adminOrderQuerySchema = orderQuerySchema.extend({
+	status: orderStatusSchema.optional(),
+	paymentStatus: z.enum(['PENDING', 'PAID', 'FAILED', 'REFUNDED']).optional(),
+})

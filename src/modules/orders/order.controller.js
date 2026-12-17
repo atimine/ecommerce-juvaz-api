@@ -2,9 +2,11 @@ import { z } from 'zod'
 import prisma from '../../config/db.js'
 
 import {
+	adminOrderQuerySchema,
 	checkoutSchema,
 	idSchema,
 	orderQuerySchema,
+	updateOrderStatusSchema,
 } from './order.validation.js'
 
 class OrderError extends Error {
@@ -250,6 +252,185 @@ export const getMyOrder = async (req, res, next) => {
 
 		res.json({
 			success: true,
+			data: order,
+		})
+	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+// ALLOWED STATUS TRANSITIONS
+const statusTransitions = {
+	PENDING: ['CONFIRMED', 'CANCELLED'],
+	CONFIRMED: ['PROCESSING', 'CANCELLED'],
+	PROCESSING: ['SHIPPED', 'CANCELLED'],
+	SHIPPED: ['DELIVERED'],
+	DELIVERED: [],
+	CANCELLED: [],
+}
+
+// GET ALL ORDERS (ADMIN)
+export const getAdminOrders = async (req, res, next) => {
+	try {
+		const { page, limit, status, paymentStatus } = adminOrderQuerySchema.parse(
+			req.query,
+		)
+
+		const where = {}
+
+		if (status) where.status = status
+		if (paymentStatus) where.paymentStatus = paymentStatus
+
+		const [orders, total] = await prisma.$transaction([
+			prisma.order.findMany({
+				where,
+				include: { items: true },
+				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+				skip: (page - 1) * limit,
+				take: limit,
+			}),
+			prisma.order.count({ where }),
+		])
+
+		res.json({
+			success: true,
+			data: orders,
+			pagination: {
+				page,
+				limit,
+				total,
+				totalPages: Math.ceil(total / limit),
+			},
+		})
+	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+// GET SINGLE ORDER (ADMIN)
+export const getAdminOrder = async (req, res, next) => {
+	try {
+		const id = idSchema.parse(req.params.id)
+
+		const order = await prisma.order.findUnique({
+			where: { id },
+			include: { items: true },
+		})
+
+		if (!order) {
+			throw new OrderError(404, 'Order not found')
+		}
+
+		res.json({ success: true, data: order })
+	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+// SHARED STATUS UPDATE LOGIC
+const changeOrderStatus = async (id, status, userId = null) => {
+	return prisma.$transaction(
+		async tx => {
+			const order = await tx.order.findFirst({
+				where: {
+					id,
+					...(userId !== null ? { userId } : {}),
+				},
+				include: {
+					items: {
+						orderBy: { variantId: 'asc' },
+					},
+				},
+			})
+
+			if (!order) {
+				throw new OrderError(404, 'Order not found')
+			}
+
+			if (order.status === status) return order
+
+			// CUSTOMERS CAN CANCEL ONLY PENDING ORDERS
+			if (
+				userId !== null &&
+				(status !== 'CANCELLED' || order.status !== 'PENDING')
+			) {
+				throw new OrderError(409, 'Only pending orders can be cancelled')
+			}
+
+			if (!statusTransitions[order.status]?.includes(status)) {
+				throw new OrderError(
+					409,
+					`Cannot change status from ${order.status} to ${status}`,
+				)
+			}
+
+			// RESTORE STOCK ON CANCELLATION
+			if (status === 'CANCELLED') {
+				if (order.paymentStatus === 'PAID') {
+					throw new OrderError(
+						409,
+						'Paid orders must be refunded before cancellation',
+					)
+				}
+
+				for (const item of order.items) {
+					if (item.variantId === null) {
+						throw new OrderError(409, 'Cannot restore stock: variant missing')
+					}
+
+					const restored = await tx.productVariant.updateMany({
+						where: { id: item.variantId },
+						data: {
+							stock: { increment: item.quantity },
+						},
+					})
+
+					if (!restored.count) {
+						throw new OrderError(409, 'Stock restoration failed')
+					}
+				}
+			}
+
+			return tx.order.update({
+				where: { id },
+				data: { status },
+				include: { items: true },
+			})
+		},
+		{
+			isolationLevel: 'Serializable',
+		},
+	)
+}
+
+// UPDATE ORDER STATUS (ADMIN)
+export const updateOrderStatus = async (req, res, next) => {
+	try {
+		const id = idSchema.parse(req.params.id)
+		const { status } = updateOrderStatusSchema.parse(req.body)
+
+		const order = await changeOrderStatus(id, status)
+
+		res.json({
+			success: true,
+			message: 'Order status updated',
+			data: order,
+		})
+	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+// CANCEL ORDER (CUSTOMER)
+export const cancelOrder = async (req, res, next) => {
+	try {
+		const id = idSchema.parse(req.params.id)
+
+		const order = await changeOrderStatus(id, 'CANCELLED', req.user.id)
+
+		res.json({
+			success: true,
+			message: 'Order cancelled',
 			data: order,
 		})
 	} catch (error) {
