@@ -7,6 +7,7 @@ import { errorHandler } from './src/common/middlewares/error.middleware.js'
 import authRoutes from './src/modules/auth/auth.routes.js'
 import cartRoutes from './src/modules/cart/cart.routes.js'
 import categoryRoutes from './src/modules/categories/category.routes.js'
+import orderRoutes from './src/modules/orders/order.routes.js'
 import productRoutes from './src/modules/products/product.routes.js'
 import userRoutes from './src/modules/users/user.routes.js'
 
@@ -25,6 +26,7 @@ app.use('/api/categories', categoryRoutes)
 app.use('/api/products', productRoutes)
 app.use('/api/cart', cartRoutes)
 app.use('/api/users', userRoutes)
+app.use('/api/orders', orderRoutes)
 
 app.use(
 	'/uploads',
