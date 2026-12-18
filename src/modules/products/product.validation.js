@@ -16,7 +16,7 @@ export const variantSchema = z
 		sku: z.string().trim().min(1),
 		price: priceSchema,
 		discountPrice: priceSchema.nullable().optional(),
-		stock: z.number().int().min(0).default(0),
+		stock: z.number().int().min(0).max(2147483647).default(0),
 		isActive: z.boolean().optional(),
 	})
 	.refine(v => v.discountPrice == null || v.discountPrice < v.price, {
@@ -31,10 +31,11 @@ export const updateVariantSchema = z
 		sku: z.string().trim().min(1).optional(),
 		price: priceSchema.optional(),
 		discountPrice: priceSchema.nullable().optional(),
-		stock: z.number().int().min(0).optional(),
+		stock: z.number().int().min(0).max(2147483647).optional(),
 		isActive: z.boolean().optional(),
 	})
 	.strict()
+	.refine(data => Object.keys(data).length > 0, 'Provide at least one field')
 
 // PRODUCT
 export const productSchema = z.object({

@@ -8,12 +8,12 @@ const passwordSchema = z
 	.min(8)
 	.refine(value => Buffer.byteLength(value) <= 72)
 
-const loginSchema = z.object({
+export const loginSchema = z.object({
 	email: z.string().email().trim().toLowerCase(),
 	password: passwordSchema,
 })
 
-const registerSchema = loginSchema.extend({
+export const registerSchema = loginSchema.extend({
 	firstName: z.string().trim().min(2).max(100),
 	lastName: z.string().trim().min(2).max(100),
 })

@@ -3,6 +3,8 @@ import dotenv from 'dotenv'
 import express from 'express'
 import helmet from 'helmet'
 import morgan from 'morgan'
+import swaggerUi from 'swagger-ui-express'
+import { spec } from './src/openapi.js'
 import { errorHandler } from './src/common/middlewares/error.middleware.js'
 import adminRoutes from './src/modules/admin/admin.routes.js'
 import authRoutes from './src/modules/auth/auth.routes.js'
@@ -22,6 +24,17 @@ app.use(helmet())
 app.use(cors())
 app.use(express.json())
 app.use(morgan('dev'))
+
+app.get('/api-docs.json', (req, res) => res.json(spec))
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(null, {
+	customSiteTitle: 'Juvaz API',
+	swaggerOptions: {
+		url: '/api-docs.json',
+		filter: true,
+		docExpansion: 'list',
+		validatorUrl: null,
+	},
+}))
 
 app.use('/api/auth', authRoutes)
 app.use('/api/categories', categoryRoutes)

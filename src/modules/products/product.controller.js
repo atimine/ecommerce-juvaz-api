@@ -6,12 +6,14 @@ import { z } from 'zod'
 import prisma from '../../config/db.js'
 import {
 	createProductSchema,
+	variantSchema,
+	updateVariantSchema,
 	productQuerySchema,
 	updateImageSchema,
 	updateProductSchema,
 } from './product.validation.js'
 
-const idSchema = z.coerce.number().int().positive()
+const idSchema = z.coerce.number().int().positive().max(2147483647)
 
 const publicFilter = {
 	isActive: true,
@@ -185,6 +187,53 @@ export const createProduct = async (req, res, next) => {
 			success: true,
 			data: product,
 		})
+	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+export const createVariant = async (req, res, next) => {
+	try {
+		const productId = idSchema.parse(req.params.id)
+		const data = variantSchema.parse(req.body)
+		const variant = await prisma.productVariant.create({
+			data: { ...data, product: { connect: { id: productId } } },
+		})
+		res.status(201).json({ success: true, data: variant })
+	} catch (error) {
+		handleError(error, res, next)
+	}
+}
+
+export const updateVariant = async (req, res, next) => {
+	try {
+		const productId = idSchema.parse(req.params.id)
+		const id = idSchema.parse(req.params.variantId)
+		const data = updateVariantSchema.parse(req.body)
+
+		const variant = await prisma.$transaction(async tx => {
+			// Lock the row so concurrent partial edits validate against the latest prices.
+			const [current] = await tx.$queryRaw`
+				SELECT "price", "discountPrice" FROM "ProductVariant"
+				WHERE "id" = ${id} AND "productId" = ${productId} FOR UPDATE
+			`
+			if (!current) return null
+
+			const { price, discountPrice } = { ...current, ...data }
+			if (discountPrice != null && Number(discountPrice) >= Number(price)) {
+				throw new z.ZodError([{
+					code: 'custom',
+					path: ['discountPrice'],
+					message: 'Discount price must be less than price',
+				}])
+			}
+			return tx.productVariant.update({ where: { id, productId }, data })
+		})
+
+		if (!variant) {
+			return res.status(404).json({ success: false, message: 'Variant not found' })
+		}
+		res.json({ success: true, data: variant })
 	} catch (error) {
 		handleError(error, res, next)
 	}

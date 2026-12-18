@@ -1,15 +1,10 @@
 # Juvaz backend handoff
 
-Updated 2026-12-17. The last verified commit was `646d687` (admin panel was updated). The admin module is committed. The working tree was clean before this document was added.
+Updated 2026-12-18. Admin variant creation and updates are implemented.
 
-## Where to resume
+## API documentation
 
-Focus on the **admin API first**. The next recommended task is independent product variant management. Verify the current routes and Git status before editing. Work one task at a time.
-
-- Add admin-only `POST /api/products/:id/variants` and `PATCH /api/products/:id/variants/:variantId` in the existing products module. Both routes were absent at the last check.
-- Reuse `variantSchema` and `updateVariantSchema` in `src/modules/products/product.validation.js`. Currently variants can only be created with a product. Inventory adjustments already exist.
-- Scope updates to the parent product. Validate the resulting price and discount together, including partial updates and clearing a discount. Keep SKU uniqueness, integer stock bounds, multilingual names and activation status. Preserve historical order snapshots.
-- Check authorization, mismatched product IDs, duplicate SKUs, invalid discounts and successful updates. Keep user-facing reports brief and list changed files and issues.
+Run npm start and open /api-docs/ on the API server. The OpenAPI document is at /api-docs.json. Update src/openapi.js when adding routes and run node --test test/openapi.test.js to check coverage.
 
 ## Scope and decisions
 
@@ -29,14 +24,14 @@ Juvaz is an Uzbek natural oils store. This repository covers storefront and admi
 
 ## Implemented baseline
 
-45 registered business routes across eight modules and 10 Prisma models. Admin operations are distributed across modules. Route counts indicate implementation, not test coverage.
+47 registered business routes across eight modules and 10 Prisma models. Admin operations are distributed across modules. Route counts indicate implementation, not test coverage.
 
 | API prefix | Routes | Current functionality |
 | --- | ---: | --- |
 | `/api/auth` | 3 | Email/password registration and login, JWT identity, active account checks |
 | `/api/users` | 6 | Profile, address CRUD and default address selection |
 | `/api/categories` | 5 | Public reads, admin writes, parent link on creation, soft deletion |
-| `/api/products` | 8 | Catalog, filters, nested variants on creation, admin edits, soft deletion and image operations |
+| `/api/products` | 10 | Catalog, filters, variant creation and updates, admin edits, soft deletion and image operations |
 | `/api/cart` | 5 | Authenticated cart, stock checks, discount pricing and quantity limits |
 | `/api/orders` | 7 | Checkout, history, admin order management, status transitions and cancellation |
 | `/api/inventory` | 3 | Admin listing, summary and transactional stock adjustments |
@@ -67,4 +62,4 @@ All routes below require an active `ADMIN` account via the shared authentication
 3. Confirm phone OTP, refresh tokens, customer scoring, courier roles and API versioning before changing existing contracts.
 4. Align frontend and backend contracts before integration. The reviewed dashboard build used mock data. Login paths, response envelopes, order actions, product volumes, translation shapes, PUT vs PATCH and multi-image uploads differed. Recheck the deployed build before making compatibility changes.
 5. Known gaps include multiple primary images allowed at product creation, inconsistent integer bounds, differing inactive-stock filters, missing JSON 404 handling and an empty environment template. A PostgreSQL driver deprecation warning appeared during checks.
-6. Swagger/OpenAPI, comprehensive automated tests, production hardening and deployment remain outstanding. Prior targeted admin checks passed with temporary records rolled back. No full end-to-end or load test has been completed.
+6. Comprehensive automated tests, production hardening and deployment remain outstanding. Prior targeted admin checks passed with temporary records rolled back. No full end-to-end or load test has been completed.

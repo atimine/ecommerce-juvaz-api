@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { localizedString } from '../../common/validators/localization.js'
 import prisma from '../../config/db.js'
 
-const schema = z.object({
+export const schema = z.object({
 	name: localizedString,
 	slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 	description: localizedString.optional(),
@@ -10,6 +10,8 @@ const schema = z.object({
 	parentId: z.number().int().positive().nullable().optional(),
 	isActive: z.boolean().optional(),
 })
+
+export const updateCategorySchema = schema.omit({ parentId: true }).partial().strict()
 
 const handleError = (error, res, next) => {
 	if (error instanceof z.ZodError) {
@@ -92,11 +94,7 @@ export const createCategory = async (req, res, next) => {
 export const updateCategory = async (req, res, next) => {
 	try {
 		const id = z.coerce.number().int().positive().parse(req.params.id)
-		const data = schema
-			.omit({ parentId: true })
-			.partial()
-			.strict()
-			.parse(req.body)
+		const data = updateCategorySchema.parse(req.body)
 
 		const category = await prisma.category.update({
 			where: { id },

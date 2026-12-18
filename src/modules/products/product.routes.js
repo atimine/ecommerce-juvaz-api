@@ -7,6 +7,8 @@ import {
 import { upload } from '../../common/middlewares/upload.middleware.js'
 import {
 	createProduct,
+	createVariant,
+	updateVariant,
 	deleteProduct,
 	deleteProductImage,
 	getProduct,
@@ -22,6 +24,13 @@ router.get('/', getProducts)
 router.get('/:id', getProduct)
 
 router.post('/', authenticate, authorize('ADMIN'), createProduct)
+router.post('/:id/variants', authenticate, authorize('ADMIN'), createVariant)
+router.patch(
+	'/:id/variants/:variantId',
+	authenticate,
+	authorize('ADMIN'),
+	updateVariant,
+)
 router.post(
 	'/:id/images',
 	authenticate,
