@@ -42,6 +42,7 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 	hooks.deregister()
 	delete globalThis.otpTestClient
 	Object.assign(process.env, {
+		NODE_ENV: 'test', SMS_MOCK: 'false', ESKIZ_TEST_MODE: 'false', ESKIZ_AUTH_URL: '', ESKIZ_SEND_URL: '',
 		ESKIZ_EMAIL: 'test', ESKIZ_PASSWORD: 'fake', ESKIZ_FROM: 'test',
 		ESKIZ_TEMPLATE: 'Code {code}', JWT_SECRET: randomBytes(32).toString('hex'),
 	})
@@ -54,11 +55,17 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 	const messages = []
 	let rejectSms = false
 	t.mock.method(globalThis, 'fetch', async (url, { body, headers }) => {
-		if (url.endsWith('/auth/login')) return Response.json({ data: { token: 'fake' } })
+		assert.equal(headers['Content-Type'], 'application/json')
+		const data = JSON.parse(body)
+		if (url.endsWith('/auth/login')) {
+			assert.deepEqual(data, { email: 'test', password: 'fake' })
+			return Response.json({ data: { token: 'fake' } })
+		}
 		assert.equal(headers.Authorization, 'Bearer fake')
 		assert.equal(url, 'https://notify.eskiz.uz/api/message/sms/send')
 		if (rejectSms) return Response.json({}, { status: 500 })
-		messages.push({ phone: '+' + body.get('mobile_phone'), code: body.get('message').slice(-6) })
+		assert.equal(data.from, 'test')
+		messages.push({ phone: '+' + data.mobile_phone, code: data.message.slice(-6) })
 		return Response.json({ status: 'waiting' })
 	})
 	async function post(path, data, token) {

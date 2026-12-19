@@ -26,6 +26,11 @@ Juvaz is an Uzbek natural oils store. This repository covers storefront and admi
 
 ### SMS sign-in
 
+- For an Eskiz test account, use `NODE_ENV=development`, `ESKIZ_TEST_MODE=true` and `SMS_MOCK=false`. Eskiz receives exactly `This is test from Eskiz`. The OTP appears in the private server console after queueing. This tests delivery only and cannot establish phone ownership. Disable ESKIZ_TEST_MODE before production.
+
+- In local development set `NODE_ENV=development` and `SMS_MOCK=true` to print the OTP in the server terminal. Missing Eskiz credentials or sender also trigger this fallback in development. Keep development logs private. Restart after changing environment settings.
+- For live delivery set `SMS_MOCK=false`, ESKIZ_EMAIL, ESKIZ_PASSWORD, ESKIZ_FROM and an approved ESKIZ_TEMPLATE containing `{code}`. ESKIZ_AUTH_URL and ESKIZ_SEND_URL optionally override the default Eskiz endpoints. Production ignores the mock flag.
+
 - Apply migrations with `npx prisma migrate deploy --config prisma7.config.ts` and regenerate the client with `npx prisma generate --config prisma7.config.ts`.
 - POST `/api/auth/send-otp` with a phone in +998XXXXXXXXX format. POST `/api/auth/verify-otp` with the same phone and six-digit code as a string. Successful verification signs in an active customer or creates a customer with optional names and returns a JWT. Existing records without a verified phone need manual ownership review before access.
 - Admins use POST `/api/auth/admin/login` with email and password only. Both roles use GET `/api/auth/me`.

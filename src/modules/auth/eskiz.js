@@ -1,39 +1,58 @@
-let token
+const authUrl = 'https://notify.eskiz.uz/api/auth/login'
+const sendUrl = 'https://notify.eskiz.uz/api/message/sms/send'
 
-async function post(path, fields, bearer) {
-	const body = new FormData()
-	for (const [name, value] of Object.entries(fields)) body.set(name, value)
-	return fetch('https://notify.eskiz.uz/api/' + path, {
-		method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(8000),
-		headers: bearer ? { Authorization: 'Bearer ' + bearer } : {},
+export class SmsError extends Error {}
+
+async function post(url, data, token) {
+	return fetch(url, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			...(token && { Authorization: 'Bearer ' + token }),
+		},
+		body: JSON.stringify(data),
+		redirect: 'error',
+		signal: AbortSignal.timeout(8000),
 	})
 }
 
-export async function sendSms(phone, code) {
-	const { ESKIZ_EMAIL, ESKIZ_PASSWORD, ESKIZ_FROM, ESKIZ_TEMPLATE } = process.env
-	if (!ESKIZ_EMAIL || !ESKIZ_PASSWORD || !ESKIZ_FROM || !ESKIZ_TEMPLATE?.includes('{code}')) {
-		throw new Error('Missing Eskiz configuration')
+class SmsService {
+	async getToken() {
+		const env = process.env
+		const response = await post(env.ESKIZ_AUTH_URL || authUrl, {
+			email: env.ESKIZ_EMAIL,
+			password: env.ESKIZ_PASSWORD,
+		})
+		if (!response.ok) throw new SmsError(`Eskiz login failed (HTTP ${response.status})`)
+		const token = (await response.json()).data?.token
+		if (!token) throw new SmsError('Missing Eskiz token')
+		return token
 	}
-	for (let attempt = 0; attempt < 2; attempt++) {
-		if (!token) {
-			const login = await post('auth/login', { email: ESKIZ_EMAIL, password: ESKIZ_PASSWORD })
-			if (!login.ok) throw new Error('Eskiz authentication failed')
-			token = (await login.json()).data?.token
-			if (!token) throw new Error('Missing Eskiz token')
+
+	async send(phone, message) {
+		const env = process.env
+		const configured = env.ESKIZ_EMAIL && env.ESKIZ_PASSWORD && env.ESKIZ_FROM
+		const testMode = env.ESKIZ_TEST_MODE === 'true'
+		if (testMode && env.NODE_ENV !== 'development') {
+			throw new SmsError('Eskiz test mode requires development')
 		}
-		const response = await post('message/sms/send', {
-			mobile_phone: phone.slice(1),
-			message: ESKIZ_TEMPLATE.replace('{code}', code),
-			from: ESKIZ_FROM,
+		if (env.NODE_ENV === 'development' && ((!configured && !testMode) || env.SMS_MOCK === 'true')) {
+			console.log(`[SMS DEV] To: ${phone} | ${message}`)
+			return true
+		}
+		if (!configured) throw new SmsError('Missing Eskiz configuration')
+
+		const token = await this.getToken()
+		const response = await post(env.ESKIZ_SEND_URL || sendUrl, {
+			mobile_phone: phone.replace(/^\+/, ''),
+			message: testMode ? 'This is test from Eskiz' : message,
+			from: env.ESKIZ_FROM,
 		}, token)
-		if (response.status === 401) {
-			token = undefined
-			continue
-		}
-		if (!response.ok || (await response.json()).status !== 'waiting') {
-			throw new Error('SMS not queued')
-		}
-		return
+		if (!response.ok) throw new SmsError(`Eskiz send failed (HTTP ${response.status})`)
+		if ((await response.json()).status !== 'waiting') throw new SmsError('Eskiz did not queue SMS')
+		if (testMode) console.log(`[ESKIZ TEST] To: ${phone} | ${message}`)
+		return true
 	}
-	throw new Error('Eskiz authentication failed')
 }
+
+export default new SmsService()

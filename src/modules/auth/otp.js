@@ -2,7 +2,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import prisma from '../../config/db.js'
 import { publicFields, signSession } from './auth.controller.js'
-import { sendSms } from './eskiz.js'
+import smsService, { SmsError } from './eskiz.js'
 
 export const sendSchema = z.strictObject({ phone: z.string().regex(/^\+998\d{9}$/) })
 export const verifySchema = sendSchema.extend({ code: z.string().regex(/^\d{6}$/) })
@@ -47,8 +47,13 @@ export const sendOtp = handler(sendSchema, async ({ phone }) => {
 		WHERE "PhoneOtp"."sentAt" <= ${new Date(+now - 60000)}`
 	if (!reserved) return failure(429, 'Wait 60 seconds between codes')
 	try {
-		await sendSms(phone, code)
-	} catch {
+		const template = process.env.ESKIZ_TEST_MODE === 'true'
+			? 'Local OTP: {code}'
+			: process.env.ESKIZ_TEMPLATE || 'Juvaz tasdiqlash kodi: {code}'
+		if (!template.includes('{code}')) throw new SmsError('Missing {code} in ESKIZ_TEMPLATE')
+		await smsService.send(phone, template.replace('{code}', code))
+	} catch (error) {
+		console.error('SMS delivery failed', error instanceof SmsError ? error.message : error.name)
 		await prisma.phoneOtp.deleteMany({ where: { phone, digest: hash, sentAt: now } })
 		return failure(503, 'SMS delivery unavailable')
 	}
