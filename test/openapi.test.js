@@ -1,7 +1,7 @@
+import express from 'express'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import test from 'node:test'
-import express from 'express'
 
 test('Swagger serves local assets and covers every mounted API operation', async t => {
 	const expected = []
@@ -10,8 +10,11 @@ test('Swagger serves local assets and covers every mounted API operation', async
 		if (typeof prefix === 'string' && prefix.startsWith('/api/')) {
 			for (const { route } of router.stack) {
 				if (!route) continue
-				const path = (prefix + route.path).replace(/\/$/, '').replace(/:(\w+)/g, '{$1}')
-				for (const method of Object.keys(route.methods)) expected.push(method + ' ' + path)
+				const path = (prefix + route.path)
+					.replace(/\/$/, '')
+					.replace(/:(\w+)/g, '{$1}')
+				for (const method of Object.keys(route.methods))
+					expected.push(method + ' ' + path)
 			}
 		}
 		return use.apply(this, arguments)
@@ -28,10 +31,15 @@ test('Swagger serves local assets and covers every mounted API operation', async
 	const base = 'http://127.0.0.1:' + server.address().port
 	const html = await (await fetch(base + '/api-docs')).text()
 	assert.match(html, /swagger-ui-bundle.js/)
-	for (const file of ['swagger-ui.css', 'swagger-ui-bundle.js', 'swagger-ui-init.js']) {
+	for (const file of [
+		'swagger-ui.css',
+		'swagger-ui-bundle.js',
+		'swagger-ui-init.js',
+	]) {
 		const response = await fetch(base + '/api-docs/' + file)
 		assert.equal(response.status, 200)
-		if (file === 'swagger-ui-init.js') assert.match(await response.text(), /api-docs.json/)
+		if (file === 'swagger-ui-init.js')
+			assert.match(await response.text(), /api-docs.json/)
 		else await response.body.cancel()
 	}
 	const { paths } = await (await fetch(base + '/api-docs.json')).json()
@@ -41,7 +49,9 @@ test('Swagger serves local assets and covers every mounted API operation', async
 			const url = (operation.servers?.[0].url ?? '') + path
 			actual.push(method + ' ' + url)
 			if (operation.security.length) {
-				const response = await fetch(base + url.replace(/\{\w+\}/g, '1'), { method: method.toUpperCase() })
+				const response = await fetch(base + url.replace(/\{\w+\}/g, '1'), {
+					method: method.toUpperCase(),
+				})
 				assert.equal(response.status, 401, method + ' ' + path)
 			}
 		}

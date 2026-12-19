@@ -66,6 +66,8 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 	assert.equal(customer.user.lastName, null)
 	assert.ok(customer.user.phoneVerifiedAt)
 	assert.ok(customer.token)
+	assert.ok(customer.refreshToken)
+	assert.equal((await post('refresh', { refreshToken: customer.refreshToken })).status, 200)
 	const reset = () => prisma.phoneOtp.updateMany({ data: { sentAt: new Date(0) } })
 	await reset()
 	await send()
@@ -88,8 +90,9 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 	assert.equal((await post('admin/login', { ...credentials, email: account.email })).status, 401)
 	const login = await post('admin/login', credentials)
 	assert.ok(login.token)
+	assert.ok(login.refreshToken)
 	assert.equal(login.user.role, 'SUPER_ADMIN')
-	await t.test('Only the owner can manage regular admins', async () => {
+	await t.test('Only super admins can manage dashboard accounts', async () => {
 		async function manage(method, path, token, body) {
 			const response = await request('http://127.0.0.1:' + server.address().port + '/admin/' + path, {
 				method, body: JSON.stringify(body),
@@ -101,28 +104,56 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 		}
 		const staff = { firstName: 'Ali', lastName: 'Karimov', email: 'staff@example.com', password: 'StaffExample123' }
 		const create = data => manage('POST', 'admins', login.token, data)
-		assert.equal((await create({ ...staff, role: 'SUPER_ADMIN' })).status, 400)
+		assert.equal((await create({ ...staff, role: 'CUSTOMER' })).status, 400)
 		const created = await create(staff)
 		assert.equal(created.status, 201)
 		assert.equal(created.data.role, 'ADMIN')
 		assert.equal((await create(staff)).status, 409)
 		const path = 'admins/' + created.data.id
 		const patch = (path, data) => manage('PATCH', path, login.token, data)
-		assert.equal((await patch(path, { role: 'SUPER_ADMIN' })).status, 400)
+		assert.equal((await patch(path, { role: 'CUSTOMER' })).status, 400)
 		assert.equal((await patch(path, { firstName: 'Alim' })).data.firstName, 'Alim')
-		assert.equal((await patch('admins/' + admin.id + '/status', { isActive: false })).status, 404)
+		assert.equal((await patch('admins/' + admin.id + '/status', { isActive: false })).status, 403)
+		assert.equal((await patch('admins/' + admin.id, { role: 'ADMIN' })).status, 403)
+		assert.equal((await manage('DELETE', 'admins/' + admin.id, login.token)).status, 403)
+		for (const method of ['GET', 'DELETE']) {
+			assert.equal((await manage(method, 'admins/' + customer.user.id, login.token)).status, 404)
+		}
 		assert.equal((await patch('admins/' + customer.user.id, { firstName: 'Test' })).status, 404)
 		const list = await manage('GET', 'admins?search=Alim', login.token)
 		assert.deepEqual(list.data.map(u => u.id), [created.data.id])
 		const signIn = () => post('admin/login', { email: staff.email, password: staff.password })
 		const regular = await signIn()
 		assert.equal(regular.user.role, 'ADMIN')
-		for (const token of [regular.token, customer.token]) {
+		const courier = { ...staff, email: 'courier@example.com', role: 'COURIER' }
+		const driver = await create(courier)
+		assert.equal(driver.data.role, 'COURIER')
+		const driverPath = 'admins/' + driver.data.id
+		assert.equal((await patch(driverPath, { firstName: 'Amir' })).data.role, 'COURIER')
+		const filtered = await manage('GET', 'admins?role=COURIER', login.token)
+		assert.deepEqual(filtered.data.map(row => row.id), [driver.data.id])
+		assert.equal((await manage('GET', 'admins?role=CUSTOMER', login.token)).status, 400)
+		const driverLogin = await post('admin/login', { email: courier.email, password: courier.password })
+		assert.equal(driverLogin.user.role, 'COURIER')
+		for (const token of [regular.token, customer.token, driverLogin.token]) {
+			assert.equal((await manage('GET', path, token)).status, 403)
+			assert.equal((await manage('DELETE', path, token)).status, 403)
 			assert.equal((await manage('GET', 'admins', token)).status, 403)
 			assert.equal((await manage('POST', 'admins', token, staff)).status, 403)
 			assert.equal((await manage('PATCH', path, token, staff)).status, 403)
 			assert.equal((await manage('PATCH', path + '/status', token, { isActive: false })).status, 403)
 		}
+		const owner = await create({ ...staff, role: 'SUPER_ADMIN', email: 'second@example.com' })
+		assert.equal(owner.data.role, 'SUPER_ADMIN')
+		const ownerPath = 'admins/' + owner.data.id
+		assert.equal((await manage('GET', ownerPath, login.token)).data.role, 'SUPER_ADMIN')
+		assert.equal((await patch(ownerPath, { role: 'ADMIN' })).data.role, 'ADMIN')
+		assert.equal((await patch(driverPath, { role: 'SUPER_ADMIN' })).data.role, 'SUPER_ADMIN')
+		for (const target of [ownerPath, driverPath]) {
+			assert.equal((await manage('DELETE', target, login.token)).status, 200)
+			assert.equal((await manage('GET', target, login.token)).status, 404)
+		}
+		assert.equal((await manage('GET', 'admins', driverLogin.token)).status, 401)
 		for (const token of [regular.token, login.token]) {
 			assert.equal((await manage('GET', 'customers', token)).status, 200)
 		}
@@ -130,7 +161,10 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 		assert.equal((await manage('GET', 'customers', regular.token)).status, 401)
 		assert.equal((await signIn()).status, 401)
 		assert.equal((await patch(path + '/status', { isActive: true })).data.isActive, true)
+		assert.equal((await post('refresh', { refreshToken: regular.refreshToken })).status, 401)
+		const beforeReset = await signIn()
 		assert.equal((await patch(path, { password: 'UpdatedPassword123' })).status, 200)
+		assert.equal((await post('refresh', { refreshToken: beforeReset.refreshToken })).status, 401)
 		assert.equal((await signIn()).status, 401)
 		staff.password = 'UpdatedPassword123'
 		assert.ok((await signIn()).token)

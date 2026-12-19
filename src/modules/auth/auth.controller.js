@@ -1,6 +1,6 @@
 import bcrypt from 'bcrypt'
 import { dashboardRoles } from '../../common/roles.js'
-import jwt from 'jsonwebtoken'
+import { issueSession } from './refresh.js'
 import { z } from 'zod'
 import prisma from '../../config/db.js'
 
@@ -27,11 +27,6 @@ export const publicFields = {
 	role: true,
 }
 
-export const signSession = userId => jwt.sign({ userId }, process.env.JWT_SECRET, {
-	algorithm: 'HS256',
-	expiresIn: process.env.JWT_EXPIRES_IN || '1d',
-})
-
 export const adminLogin = async (req, res) => {
 	try {
 		const { email, password } = loginSchema.parse(req.body)
@@ -52,11 +47,19 @@ export const adminLogin = async (req, res) => {
 			})
 		}
 
-		const token = signSession(user.id)
+		const session = await prisma.$transaction(async tx => {
+			// Recheck credentials after bcrypt in case the account changed during login.
+			const [current] = await tx.$queryRaw`
+				SELECT id FROM "User" WHERE id = ${user.id} AND "isActive"
+				AND "updatedAt" = ${user.updatedAt} FOR UPDATE
+			`
+			return current ? issueSession(user.id, tx) : null
+		})
+		if (!session) return res.status(401).json({ message: 'Invalid credentials' })
 
 		return res.json({
 			success: true,
-			token,
+			...session,
 			user: {
 				id: user.id,
 				firstName: user.firstName,

@@ -4,15 +4,25 @@ import smsService from '../src/modules/auth/eskiz.js'
 
 test('SMS mock is local to development and cannot bypass production delivery', async t => {
 	const env = { ...process.env }
-	t.after(() => { process.env = env })
+	t.after(() => {
+		process.env = env
+	})
 	Object.assign(process.env, {
-		NODE_ENV: 'development', SMS_MOCK: 'true', ESKIZ_TEST_MODE: 'false',
-		ESKIZ_EMAIL: 'test', ESKIZ_PASSWORD: 'fake', ESKIZ_FROM: '4546',
-		ESKIZ_AUTH_URL: 'https://example.invalid/auth', ESKIZ_SEND_URL: 'https://example.invalid/send',
+		NODE_ENV: 'development',
+		SMS_MOCK: 'true',
+		ESKIZ_TEST_MODE: 'false',
+		ESKIZ_EMAIL: 'test',
+		ESKIZ_PASSWORD: 'fake',
+		ESKIZ_FROM: '4546',
+		ESKIZ_AUTH_URL: 'https://example.invalid/auth',
+		ESKIZ_SEND_URL: 'https://example.invalid/send',
 	})
 	const log = t.mock.method(console, 'log', () => {})
 	const request = t.mock.method(globalThis, 'fetch', async url =>
-		url.endsWith('/auth') ? Response.json({ data: { token: 'fake' } }) : Response.json({ status: 'waiting' }))
+		url.endsWith('/auth')
+			? Response.json({ data: { token: 'fake' } })
+			: Response.json({ status: 'waiting' }),
+	)
 	const send = () => smsService.send('+998901111111', 'Code 123456')
 	assert.equal(await send(), true)
 	assert.match(log.mock.calls[0].arguments[0], /Code 123456/)
@@ -25,7 +35,10 @@ test('SMS mock is local to development and cannot bypass production delivery', a
 	await assert.rejects(send(), /Missing Eskiz configuration/)
 	process.env.ESKIZ_PASSWORD = 'fake'
 	await send()
-	assert.deepEqual(request.mock.calls.map(c => c.arguments[0]), [process.env.ESKIZ_AUTH_URL, process.env.ESKIZ_SEND_URL])
+	assert.deepEqual(
+		request.mock.calls.map(c => c.arguments[0]),
+		[process.env.ESKIZ_AUTH_URL, process.env.ESKIZ_SEND_URL],
+	)
 	assert.equal(log.mock.callCount(), 2)
 	process.env.ESKIZ_TEST_MODE = 'true'
 	process.env.SMS_MOCK = 'false'

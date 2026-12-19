@@ -1,7 +1,8 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import prisma from '../../config/db.js'
-import { publicFields, signSession } from './auth.controller.js'
+import { publicFields } from './auth.controller.js'
+import { issueSession } from './refresh.js'
 import smsService, { SmsError } from './eskiz.js'
 
 export const sendSchema = z.strictObject({ phone: z.string().regex(/^\+998\d{9}$/) })
@@ -72,6 +73,7 @@ export const verifyOtp = handler(verifySchema, ({ phone, code }) =>
 			return invalid
 		}
 		await tx.phoneOtp.update({ where: { phone }, data: { verified: true, expiresAt: new Date() } })
+		await tx.$queryRaw`SELECT id FROM "User" WHERE phone = ${phone} FOR UPDATE`
 		let user = await tx.user.findUnique({ where: { phone }, select: fields })
 		if (!user) {
 			user = await tx.user.create({
@@ -83,6 +85,6 @@ export const verifyOtp = handler(verifySchema, ({ phone, code }) =>
 		} else if (!user.phoneVerifiedAt) {
 			return failure(403, 'Phone ownership requires account review')
 		}
-		return { status: 200, body: { success: true, user, token: signSession(user.id) } }
+		return { status: 200, body: { success: true, user, ...await issueSession(user.id, tx) } }
 	})
 )

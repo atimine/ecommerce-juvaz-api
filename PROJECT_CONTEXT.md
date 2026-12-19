@@ -26,7 +26,9 @@ Juvaz is an Uzbek natural oils store. This repository covers storefront and admi
 
 ### Admin management
 
-Only SUPER_ADMIN can use GET and POST `/api/admin/admins`, PATCH `/api/admin/admins/:id` and PATCH `/api/admin/admins/:id/status`. These routes target only regular admins. Creation takes firstName, lastName, email and password. Updates take a nonempty subset of those fields. Status takes a boolean isActive. Lists support search, isActive, page and limit.
+Only SUPER_ADMIN can manage dashboard accounts. POST `/api/admin/admins` takes firstName, lastName, email, password and role (SUPER_ADMIN, ADMIN or COURIER, default ADMIN). GET the same path to list accounts with optional role, search, isActive, page and limit filters.
+
+GET, PATCH or DELETE `/api/admin/admins/:id` to view, edit or permanently delete a dashboard account. PATCH accepts any nonempty subset of the creation fields. PATCH `/api/admin/admins/:id/status` with a boolean isActive for reversible deactivation. A super admin cannot demote, deactivate or delete their own account. Customer accounts are excluded.
 
 On existing installations, the role migration adds the enum value only. Promote the verified owner account explicitly after migration. Startup never elevates an existing account.
 
@@ -45,11 +47,11 @@ On existing installations, the role migration adds the enum value only. Promote 
 
 ## Implemented baseline
 
-72 registered business routes across ten modules and 15 Prisma models. Admin operations are distributed across modules. Route counts indicate implementation, not test coverage.
+76 registered business routes across ten modules and 16 Prisma models. Admin operations are distributed across modules. Route counts indicate implementation, not test coverage.
 
 | API prefix | Routes | Current functionality |
 | --- | ---: | --- |
-| `/api/auth` | 4 | Admin password login, customer SMS login, JWT identity |
+| `/api/auth` | 6 | Dashboard password login, customer SMS login, JWT identity, refresh and logout |
 | `/api/users` | 6 | Profile, address CRUD and default address selection |
 | `/api/categories` | 5 | Public reads, admin writes, parent link on creation, soft deletion |
 | `/api/products` | 17 | Catalog, filters, variants, product and variant galleries, reviews and soft deletion |
@@ -58,13 +60,19 @@ On existing installations, the role migration adds the enum value only. Promote 
 | `/api/wishlist` | 5 | Customer saved products, IDs, save, remove and clear |
 | `/api/orders` | 7 | Checkout, history, admin order management, status transitions and cancellation |
 | `/api/inventory` | 3 | Admin listing, summary and transactional stock adjustments |
-| `/api/admin` | 19 | Admin management, dashboard, catalog, customers, review removal and homepage banners |
+| `/api/admin` | 21 | Admin management, dashboard, catalog, customers, review removal and homepage banners |
 
 ### Storefront integration
 
 - GET and PATCH `/api/users/me` require a bearer token. Show fullName or fall back to phone. Use isPhoneVerified for the badge and cartItemCount for the sum of quantities. Derive the avatar initial on the client. Phone and verification status are read-only.
 - On form save send fullName (first word becomes firstName, remaining words become lastName), optional customer email, gender (MALE or FEMALE), address, latitude and longitude. Existing clients may still send separate firstName and lastName. Omitted fields stay unchanged. Clear optional fields with null. Send both coordinates together or clear both. The browser requests location permission on demand and supplies the address text if available. Profile location does not replace structured checkout addresses.
-- Catalog, wishlist and cart buttons use the existing storefront routes. For local logout discard the bearer token and cached private data. The API does not revoke individual JWTs on logout.
+- Catalog, wishlist and cart buttons use the existing storefront routes.
+
+### Session lifecycle
+
+- Dashboard login and successful OTP verification return `token`, `refreshToken` and `refreshExpiresAt`. Use only `token` as the bearer JWT. Its lifetime follows JWT_EXPIRES_IN (default 15m). Sessions expire 30 days after login, even after repeated refreshes. Tokens issued before this migration lack a session ID and require a fresh login.
+- On access expiry POST `/api/auth/refresh` with JSON `{"refreshToken":"<current value>"}`. Only one request can use a refresh token. Share a single in-flight refresh across requests, replace both tokens together, then retry the original request once. If refresh returns 401, clear the session and sign in again.
+- POST `/api/auth/logout` with the latest refresh token in the same JSON format. Discard both tokens and cached account data. Logout revokes all access tokens for that session only. Disabling an account or changing dashboard credentials or roles revokes its sessions on every device.
 
 - Customers use GET `/api/wishlist/ids` for saved product IDs and GET `/api/wishlist?page=1&limit=20` for product details with savedAt, newest first. PUT or DELETE `/api/wishlist/:productId` saves or removes a product without a request body. Duplicate saves keep the original timestamp. Inactive products and products in inactive categories stay hidden until reactivated. DELETE `/api/wishlist` clears all saved items for the current customer, including hidden items. Saving does not reserve stock.
 
@@ -96,7 +104,7 @@ An active `ADMIN` or `SUPER_ADMIN` can use the dashboard, catalog and customer r
 
 1. After variant management, prioritize product specifications, SEO fields and configurable bulk discounts. The specification proposes 0%, 10%, 15%, 20% and 25% starting at 1, 5, 10, 20 and 50 units. Clarify quantity grouping and discount stacking before implementation.
 2. Review the need for bundles, stock movement history, Excel reports, contact messages and consultations.
-3. Confirm refresh tokens, customer scoring, and API versioning before changing existing contracts.
+3. Confirm customer scoring and API versioning before changing existing contracts.
 4. Align frontend and backend contracts before integration. The reviewed dashboard build used mock data. Login paths, response envelopes, order actions, product volumes, translation shapes, PUT vs PATCH and multi-image uploads differed. Recheck the deployed build before making compatibility changes.
 5. Known gaps include multiple primary images allowed at product creation, inconsistent integer bounds, differing inactive-stock filters and missing JSON 404 handling. A PostgreSQL driver deprecation warning appeared during checks.
 6. Comprehensive automated tests, production hardening and deployment remain outstanding. Prior targeted admin checks passed with temporary records rolled back. No full end-to-end or load test has been completed.

@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import { adminSetupSchema } from '../auth/auth.controller.js'
+import { dashboardRoles } from '../../common/roles.js'
 
-export const createAdminSchema = adminSetupSchema
-export const updateAdminSchema = createAdminSchema.partial().refine(
+const role = z.enum(dashboardRoles)
+export const createAdminSchema = adminSetupSchema.extend({ role: role.default('ADMIN') })
+export const updateAdminSchema = adminSetupSchema.extend({ role }).partial().refine(
 	data => Object.keys(data).length > 0, 'Provide at least one field',
 )
 
@@ -22,6 +24,8 @@ export const listQuerySchema = z.object({
 	page: z.coerce.number().int().min(1).max(100000).default(1),
 	limit: z.coerce.number().int().min(1).max(100).default(20),
 })
+
+export const adminListQuerySchema = listQuerySchema.extend({ role: role.optional() })
 
 export const updateCustomerStatusSchema = z
 	.object({

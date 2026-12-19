@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { refreshSchema } from './modules/auth/refresh.controller.js'
 import { paging } from './common/endpoint.js'
 import { reviewSchema, editReviewSchema, reviewQuery } from './modules/products/reviews.js'
 import { bannerSchema, editBannerSchema } from './modules/banners/banner.js'
@@ -69,7 +70,7 @@ function group(module, name) {
 			default: error('Request failed'),
 		}
 		if (body || parameters.length) responses[400] = error('Invalid request')
-		if (authenticated || suffix === '/admin/login') responses[401] = error('Invalid credentials or unavailable session')
+		if (authenticated || suffix === '/admin/login' || suffix === '/refresh') responses[401] = error('Invalid credentials or unavailable session')
 		if (access === staff) responses[403] = error('ADMIN or SUPER_ADMIN role required')
 		if (access === storefront) responses[403] = error('Unavailable to couriers')
 		if (access === orderViewer) responses[403] = error('ADMIN, SUPER_ADMIN or COURIER role required')
@@ -111,6 +112,12 @@ const auth = group('auth', 'Authentication')
 const credentials = { email: 'admin@example.com', password: 'Example123!' }
 auth('post', '/admin/login', 'Sign in as an admin or courier with email and password', publicAccess, { body: loginSchema, example: credentials })
 auth('get', '/me', 'Check the current session', signedIn)
+auth('post', '/refresh', 'Renew the access and refresh tokens', publicAccess, {
+	body: refreshSchema, description: 'Submit the current refreshToken once. Save both replacement tokens. The session expires 30 days after login.',
+})
+auth('post', '/logout', 'Sign out the current session', publicAccess, {
+	body: refreshSchema, description: 'Send the latest refreshToken to invalidate this session, then discard both tokens.',
+})
 const phone = '+998901234567'
 auth('post', '/send-otp', 'Send an SMS code via Eskiz', publicAccess, {
 	body: sendSchema, example: { phone },
@@ -222,16 +229,18 @@ management('post', '/banners', 'Create a homepage banner', staff, {
 management('patch', '/banners/{id}', 'Edit, reorder or publish a banner', staff, { body: editBannerSchema })
 management('put', '/banners/{id}/image', 'Upload or replace a banner image', staff, { body: imageUpload })
 management('delete', '/banners/{id}', 'Delete a banner', staff)
-management('post', '/admins', 'Create a regular admin', owner, {
+management('post', '/admins', 'Create a dashboard account', owner, {
 	body: admin.createAdminSchema,
-	example: { firstName: 'Ali', lastName: 'Karimov', email: 'ali@example.com', password: 'ReplaceWithUniquePassword!' },
-	description: 'Use a unique password of at least 8 characters and at most 72 bytes.',
+	example: { firstName: 'Ali', lastName: 'Karimov', email: 'ali@example.com', password: 'ReplaceWithUniquePassword!', role: 'COURIER' },
+	description: 'Select SUPER_ADMIN, ADMIN (default) or COURIER. Use a unique password of at least 8 characters and at most 72 bytes.',
 })
-management('get', '/admins', 'List regular admins', owner, { query: admin.listQuerySchema })
-management('patch', '/admins/{id}', 'Update a regular admin', owner, {
-	body: admin.updateAdminSchema, description: 'Provide at least one name, email or password field. Omit password to keep it unchanged.',
+management('get', '/admins', 'List dashboard accounts by role or status', owner, { query: admin.adminListQuerySchema })
+management('get', '/admins/{id}', 'View one dashboard account', owner)
+management('patch', '/admins/{id}', 'Update a dashboard account', owner, {
+	body: admin.updateAdminSchema, description: 'Update names, email, password or role. Omitted fields stay unchanged. You cannot demote yourself.',
 })
-management('patch', '/admins/{id}/status', 'Activate or deactivate a regular admin', owner, { body: admin.updateCustomerStatusSchema })
+management('patch', '/admins/{id}/status', 'Activate or deactivate another dashboard account', owner, { body: admin.updateCustomerStatusSchema })
+management('delete', '/admins/{id}', 'Permanently delete another dashboard account', owner)
 management('get', '/dashboard', 'Get dashboard metrics', staff, { query: admin.dashboardQuerySchema })
 management('get', '/categories', 'Search categories by activity status', staff, { query: admin.listQuerySchema })
 management('get', '/products', 'Search products by activity status', staff, { query: admin.listQuerySchema })
@@ -262,6 +271,8 @@ export const spec = {
 				properties: {
 					success: { type: 'boolean' }, user: { type: 'object' },
 					token: { type: 'string', description: 'Session JWT' },
+					refreshToken: { type: 'string', description: 'Single-use token issued at login and renewal' },
+					refreshExpiresAt: { type: 'string', format: 'date-time' },
 
 					phone: { type: 'string' }, expiresIn: { type: 'integer' }, resendAfter: { type: 'integer' },
 				},

@@ -1,10 +1,13 @@
 import { gallery } from '../../common/media.js'
+import { dashboardRoles } from '../../common/roles.js'
+import { endpoint } from '../../common/endpoint.js'
 import { z } from 'zod'
 import bcrypt from 'bcrypt'
 import { publicFields } from '../auth/auth.controller.js'
 import prisma from '../../config/db.js'
 import {
 	listQuerySchema,
+	adminListQuerySchema,
 	dashboardQuerySchema,
 	idSchema,
 	updateCustomerStatusSchema,
@@ -401,15 +404,12 @@ export const getAdminProduct = async (req, res, next) => {
 	}
 }
 
-// GET ALL CUSTOMERS
 const adminFields = { ...publicFields, isActive: true, createdAt: true, updatedAt: true }
+const dashboardFilter = { in: dashboardRoles }
 
-const listUsers = (role, select) => async (req, res, next) => {
+const listUsers = (schema, defaultRole, select) => async (req, res, next) => {
 	try {
-		const { search, isActive, page, limit } = listQuerySchema.parse(
-			req.query,
-		)
-
+		const { search, isActive, page, limit, role = defaultRole } = schema.parse(req.query)
 		const where = { role }
 
 		if (isActive !== undefined) {
@@ -465,32 +465,61 @@ const listUsers = (role, select) => async (req, res, next) => {
 	}
 }
 
-export const getCustomers = listUsers('CUSTOMER', customerFields)
-export const getAdmins = listUsers('ADMIN', adminFields)
+export const getCustomers = listUsers(listQuerySchema, 'CUSTOMER', customerFields)
+export const getAdmins = listUsers(adminListQuerySchema, dashboardFilter, adminFields)
 
-const writeAdmin = (schema, create = false) => async (req, res, next) => {
+export const getAdmin = endpoint(async req => ({
+	data: await prisma.user.findUniqueOrThrow({
+		where: { id: idSchema.parse(req.params.id), role: dashboardFilter },
+		select: adminFields,
+	}),
+}))
+
+const writeAdmin = (action, schema) => async (req, res, next) => {
 	try {
+		const create = action === 'create'
 		const id = create ? undefined : idSchema.parse(req.params.id)
-		const { password, ...data } = schema.parse(req.body)
+		const { password, ...data } = schema ? schema.parse(req.body) : {}
+		const actor = req.user.id
+		if (id === actor && (action === 'delete' || data.isActive === false ||
+			(data.role && data.role !== 'SUPER_ADMIN'))) {
+			return res.status(403).json({ success: false, message: 'You cannot remove your own super admin access' })
+		}
 		if (password) data.passwordHash = await bcrypt.hash(password, 12)
-		const admin = create
-			? await prisma.user.create({ data: { ...data, role: 'ADMIN' }, select: adminFields })
-			: await prisma.user.update({ where: { id, role: 'ADMIN' }, data, select: adminFields })
+		const admin = await prisma.$transaction(async tx => {
+			// Lock both accounts in ID order so simultaneous changes cannot remove both owners.
+			const accounts = await tx.$queryRaw`
+				SELECT id, role, email, "isActive" FROM "User"
+				WHERE id IN (${actor}, ${id ?? actor}) ORDER BY id FOR UPDATE
+			`
+			if (!accounts.some(row => row.id === actor && row.isActive && row.role === 'SUPER_ADMIN')) return null
+			if (create) return tx.user.create({ data, select: adminFields })
+			const where = { id, role: dashboardFilter }
+			if (action === 'delete') return tx.user.delete({ where, select: { id: true } })
+			const current = accounts.find(row => row.id === id)
+			if (password || data.isActive === false || (data.role && data.role !== current?.role) ||
+				(data.email && data.email !== current?.email)) {
+				data.refreshTokens = { updateMany: { where: { revokedAt: null }, data: { revokedAt: new Date() } } }
+			}
+			return tx.user.update({ where, data, select: adminFields })
+		})
+		if (!admin) return res.status(403).json({ success: false, message: 'Super admin access required' })
 		res.status(create ? 201 : 200).json({ success: true, data: admin })
 	} catch (error) {
 		if (error.code === 'P2002') {
 			return res.status(409).json({ success: false, message: 'Email already in use' })
 		}
 		if (error.code === 'P2025') {
-			return res.status(404).json({ success: false, message: 'Admin not found' })
+			return res.status(404).json({ success: false, message: 'Dashboard account not found' })
 		}
 		handleAdminError(error, res, next)
 	}
 }
 
-export const createAdmin = writeAdmin(createAdminSchema, true)
-export const updateAdmin = writeAdmin(updateAdminSchema)
-export const updateAdminStatus = writeAdmin(updateCustomerStatusSchema)
+export const createAdmin = writeAdmin('create', createAdminSchema)
+export const updateAdmin = writeAdmin('update', updateAdminSchema)
+export const updateAdminStatus = writeAdmin('update', updateCustomerStatusSchema)
+export const deleteAdmin = writeAdmin('delete')
 
 // GET SINGLE CUSTOMER
 export const getCustomer = async (req, res, next) => {
@@ -598,7 +627,10 @@ export const updateCustomerStatus = async (req, res, next) => {
 				id,
 				role: 'CUSTOMER',
 			},
-			data: { isActive },
+			data: {
+				isActive,
+				...(!isActive && { refreshTokens: { updateMany: { where: { revokedAt: null }, data: { revokedAt: new Date() } } } }),
+			},
 			select: customerFields,
 		})
 

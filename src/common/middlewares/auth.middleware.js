@@ -18,6 +18,9 @@ export const authenticate = async (req, res, next) => {
 		decoded = jwt.verify(header.split(' ')[1], process.env.JWT_SECRET, {
 			algorithms: ['HS256'],
 		})
+		if (!Number.isInteger(decoded.userId) || !Number.isInteger(decoded.sid)) {
+			throw new Error('Missing session')
+		}
 	} catch {
 		return res.status(401).json({
 			success: false,
@@ -27,7 +30,10 @@ export const authenticate = async (req, res, next) => {
 
 	try {
 		const user = await prisma.user.findUnique({
-			where: { id: decoded.userId },
+			where: {
+				id: decoded.userId,
+				refreshTokens: { some: { id: decoded.sid, revokedAt: null, expiresAt: { gt: new Date() } } },
+			},
 			select: {
 				id: true,
 				firstName: true,

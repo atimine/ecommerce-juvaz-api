@@ -95,15 +95,53 @@ async function seed(tx) {
 	}
 }
 
+const sampleReviews = {
+	'black-seed-oil': [4, 'Qora sedana yog‘ining hidi kuchli, kichik shishasi qulay.'],
+	'demo-sesame-oil': [5, 'Kunjut yog‘ini salatga qo‘shdim. Bir necha tomchisi ham yetarli.'],
+	'demo-walnut-oil': [4, 'Yong‘oq ta’mi yaxshi seziladi. Kattaroq hajmi ham bo‘lsa yaxshi edi.'],
+	'demo-flax-oil': [3, 'Zig‘ir yog‘ining ta’mi biroz achchiqroq ekan.'],
+	'demo-pumpkin-oil': [5, 'Qovoq urug‘i yog‘i sabzavotli sho‘rvaga juda mos tushdi.'],
+	'demo-almond-oil': [4, 'Bodomning mayin hidi yoqdi, qopqog‘i biroz qattiq ochiladi.'],
+	'demo-olive-oil': [5, 'Zaytun yog‘ini limon bilan aralashtirib salatga ishlatdim.'],
+	'demo-sunflower-oil': [4, 'Kungaboqar yog‘ining hidi bolaligimni eslatdi.'],
+	'demo-coconut-oil': [3, 'Kokos yog‘i salqin joyda qotib qoldi. Keng og‘izli idish qulayroq bo‘lardi.'],
+	'demo-grape-oil': [4, 'Uzum danagi yog‘i yengil, salatning o‘z ta’mini bosib ketmaydi.'],
+	'demo-apricot-oil': [5, 'O‘rik danagi yog‘ining hidi yoqimli. Shishasi yaxshi qadoqlangan.'],
+}
+
+async function seedReviews(tx) {
+	const products = await tx.product.findMany({
+		where: { reviews: { none: {} } }, select: { id: true, slug: true }, orderBy: { id: 'asc' },
+	})
+	if (!products.length) return 0
+	const customers = await tx.user.findMany({
+		where: { role: 'CUSTOMER', email: { in: names.map((_, i) => 'juvaz-demo-' + i + '@example.invalid') } },
+		select: { id: true }, orderBy: { id: 'asc' },
+	})
+	if (!customers.length) throw new Error('Run npm run seed to create demo customers first')
+	const data = products.map(({ id, slug }, i) => {
+		const [rating, text] = Object.hasOwn(sampleReviews, slug)
+			? sampleReviews[slug] : [4, 'Qadoqlanishi yaxshi, mahsulot tavsifga mos.']
+		return { productId: id, userId: customers[i % customers.length].id, rating, comment: '[Demo] ' + text }
+	})
+	return (await tx.review.createMany({ data, skipDuplicates: true })).count
+}
+
 try {
 	if (process.env.NODE_ENV === 'production' || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(process.env.DATABASE_URL).hostname)) {
 		throw new Error('Demo data is for local development only')
 	}
-	await mkdir('uploads/products', { recursive: true })
-	await db.$transaction(seed, { timeout: 30000 })
-	for (const model of ['user', 'phoneOtp', 'address', 'category', 'product', 'productVariant',
-		'productImage', 'cart', 'cartItem', 'order', 'orderItem']) {
-		console.log(model, await db[model].count())
+	const reviewsOnly = process.argv.includes('--reviews-only')
+	if (!reviewsOnly) {
+		await mkdir('uploads/products', { recursive: true })
+		await db.$transaction(seed, { timeout: 30000 })
+	}
+	console.log('Demo reviews added:', await db.$transaction(seedReviews))
+	if (!reviewsOnly) {
+		for (const model of ['user', 'phoneOtp', 'address', 'category', 'product', 'productVariant',
+			'productImage', 'cart', 'cartItem', 'order', 'orderItem', 'review']) {
+			console.log(model, await db[model].count())
+		}
 	}
 } finally {
 	await db.$disconnect()
