@@ -1,3 +1,4 @@
+import { gallery } from '../../common/media.js'
 import { z } from 'zod'
 import prisma from '../../config/db.js'
 import { addItemSchema, idSchema, updateItemSchema } from './cart.validation.js'
@@ -40,6 +41,7 @@ export const getCart = async (req, res, next) => {
 					include: {
 						variant: {
 							include: {
+								images: { ...gallery, take: 1 },
 								product: {
 									include: {
 										category: true,

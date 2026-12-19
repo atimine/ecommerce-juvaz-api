@@ -10,15 +10,27 @@ import {
 	createVariant,
 	updateVariant,
 	deleteProduct,
-	deleteProductImage,
 	getProduct,
 	getProducts,
 	updateProduct,
-	updateProductImage,
-	uploadProductImage,
 } from './product.controller.js'
 
+import { uploadProductImage, updateProductImage, deleteProductImage } from './gallery.js'
+import { getReviews, createReview, updateReview, deleteReview } from './reviews.js'
+
 const router = Router()
+
+const customer = authorize('CUSTOMER')
+router.get('/:slug/reviews', getReviews)
+router.post('/:slug/reviews', authenticate, customer, createReview)
+router.patch('/:slug/reviews/:reviewId', authenticate, customer, updateReview)
+router.delete('/:slug/reviews/:reviewId', authenticate, customer, deleteReview)
+
+for (const path of ['/:id/images', '/:id/variants/:variantId/images']) {
+	router.post(path, authenticate, authorize('ADMIN'), upload.single('image'), uploadProductImage)
+	router.patch(path + '/:imageId', authenticate, authorize('ADMIN'), updateProductImage)
+	router.delete(path + '/:imageId', authenticate, authorize('ADMIN'), deleteProductImage)
+}
 
 router.get('/', getProducts)
 router.get('/:slug', getProduct)
@@ -31,28 +43,7 @@ router.patch(
 	authorize('ADMIN'),
 	updateVariant,
 )
-router.post(
-	'/:id/images',
-	authenticate,
-	authorize('ADMIN'),
-	upload.single('image'),
-	uploadProductImage,
-)
-
 router.patch('/:id', authenticate, authorize('ADMIN'), updateProduct)
-router.patch(
-	'/:id/images/:imageId',
-	authenticate,
-	authorize('ADMIN'),
-	updateProductImage,
-)
-router.delete(
-	'/:id/images/:imageId',
-	authenticate,
-	authorize('ADMIN'),
-	deleteProductImage,
-)
-
 router.delete('/:id', authenticate, authorize('ADMIN'), deleteProduct)
 
 export default router

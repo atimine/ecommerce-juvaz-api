@@ -269,6 +269,12 @@ const statusTransitions = {
 	CANCELLED: [],
 }
 
+// Couriers need delivery details, but not a customer's email or account ID.
+const dashboardOrderFields = role => ({
+	include: { items: true },
+	...(role === 'COURIER' && { omit: { customerEmail: true, userId: true } }),
+})
+
 // GET ALL ORDERS (ADMIN)
 export const getAdminOrders = async (req, res, next) => {
 	try {
@@ -284,7 +290,7 @@ export const getAdminOrders = async (req, res, next) => {
 		const [orders, total] = await prisma.$transaction([
 			prisma.order.findMany({
 				where,
-				include: { items: true },
+				...dashboardOrderFields(req.user.role),
 				orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
 				skip: (page - 1) * limit,
 				take: limit,
@@ -314,7 +320,7 @@ export const getAdminOrder = async (req, res, next) => {
 
 		const order = await prisma.order.findUnique({
 			where: { id },
-			include: { items: true },
+			...dashboardOrderFields(req.user.role),
 		})
 
 		if (!order) {

@@ -9,11 +9,11 @@ import {
 	updateProfile,
 } from './user.controller.js'
 
-import { authenticate } from '../../common/middlewares/auth.middleware.js'
+import { authenticate, authorize } from '../../common/middlewares/auth.middleware.js'
 
 const router = Router()
 
-router.use(authenticate)
+router.use(authenticate, authorize('CUSTOMER', 'ADMIN'))
 
 // PROFILE
 router.get('/me', getProfile)

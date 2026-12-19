@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { paging } from './common/endpoint.js'
+import { reviewSchema, editReviewSchema, reviewQuery } from './modules/products/reviews.js'
+import { bannerSchema, editBannerSchema } from './modules/banners/banner.js'
 import { sendSchema, verifySchema } from './modules/auth/otp.js'
 import { loginSchema } from './modules/auth/auth.controller.js'
 import { schema as categorySchema, updateCategorySchema } from './modules/categories/category.controller.js'
@@ -30,7 +33,11 @@ const imageUpload = {
 
 const publicAccess = 'Public'
 const signedIn = 'Signed in'
-const staff = 'Admin only'
+const storefront = 'Customer or admin'
+const orderViewer = 'Admin or courier'
+const customer = 'Customer only'
+const staff = 'Admin or super admin'
+const owner = 'Super admin only'
 
 function group(module, name) {
 	tags.push({ name })
@@ -63,7 +70,19 @@ function group(module, name) {
 		}
 		if (body || parameters.length) responses[400] = error('Invalid request')
 		if (authenticated || suffix === '/admin/login') responses[401] = error('Invalid credentials or unavailable session')
-		if (access === staff) responses[403] = error('ADMIN role required')
+		if (access === staff) responses[403] = error('ADMIN or SUPER_ADMIN role required')
+		if (access === storefront) responses[403] = error('Unavailable to couriers')
+		if (access === orderViewer) responses[403] = error('ADMIN, SUPER_ADMIN or COURIER role required')
+		if (access === customer) responses[403] = error('CUSTOMER role required')
+		if (body === user.updateProfileSchema) {
+			responses[403] = error('Only customers can edit their contact email here')
+			responses[409] = error('Email already in use')
+		}
+		if (body === reviewSchema) responses[409] = error('Already reviewed this product')
+		if (access === owner) {
+			responses[403] = error('SUPER_ADMIN role required')
+			if (body === admin.createAdminSchema || body === admin.updateAdminSchema) responses[409] = error('Email already in use')
+		}
 		if (path.includes('{')) responses[404] = error('Resource not found')
 		if (module === 'auth' && body) responses[429] = { description: 'Rate limit or resend cooldown reached' }
 		if (suffix === '/send-otp') responses[503] = error('SMS delivery unavailable')
@@ -90,7 +109,7 @@ function group(module, name) {
 
 const auth = group('auth', 'Authentication')
 const credentials = { email: 'admin@example.com', password: 'Example123!' }
-auth('post', '/admin/login', 'Sign in as an admin with email and password', publicAccess, { body: loginSchema, example: credentials })
+auth('post', '/admin/login', 'Sign in as an admin or courier with email and password', publicAccess, { body: loginSchema, example: credentials })
 auth('get', '/me', 'Check the current session', signedIn)
 const phone = '+998901234567'
 auth('post', '/send-otp', 'Send an SMS code via Eskiz', publicAccess, {
@@ -131,31 +150,60 @@ products('patch', '/{id}/variants/{variantId}', 'Update a variant', staff, {
 products('post', '/{id}/images', 'Upload one product image', staff, { body: imageUpload, description: 'JPEG, PNG or WebP up to 5 MB.' })
 products('patch', '/{id}/images/{imageId}', 'Update image details', staff, { body: product.updateImageSchema })
 products('delete', '/{id}/images/{imageId}', 'Delete an image', staff)
+const galleryPath = '/{id}/variants/{variantId}/images'
+products('post', galleryPath, 'Upload a variant image', staff, { body: imageUpload })
+products('patch', galleryPath + '/{imageId}', 'Edit variant image, position or primary status', staff, { body: product.updateImageSchema })
+products('delete', galleryPath + '/{imageId}', 'Delete a variant image', staff)
+const bySlug = { slug: product.productSchema.shape.slug, slugExample: 'demo-sesame-oil' }
+products('get', '/{slug}/reviews', 'List reviews, newest first', publicAccess, { ...bySlug, query: paging })
+products('post', '/{slug}/reviews', 'Rate a product once from 1 to 5', customer, { ...bySlug, body: reviewSchema })
+products('patch', '/{slug}/reviews/{reviewId}', 'Edit my review', customer, { ...bySlug, body: editReviewSchema })
+products('delete', '/{slug}/reviews/{reviewId}', 'Delete my review', customer, bySlug)
+
+const banners = group('banners', 'Homepage')
+banners('get', '', 'List active banners with images by position', publicAccess)
 
 const users = group('users', 'Profile and addresses')
-users('get', '/me', 'Get my profile', signedIn)
-users('patch', '/me', 'Update my profile', signedIn, { body: user.updateProfileSchema })
-users('get', '/me/addresses', 'List my addresses', signedIn)
-users('post', '/me/addresses', 'Save an address', signedIn, { body: user.addressSchema })
-users('patch', '/me/addresses/{id}', 'Update an address', signedIn, { body: user.updateAddressSchema })
-users('delete', '/me/addresses/{id}', 'Delete an address', signedIn)
+users('get', '/me', 'Get my profile', storefront, {
+	description: 'Includes fullName, phone, isPhoneVerified, email, gender, address, latitude, longitude and cartItemCount. Use the phone for display when fullName is null.',
+})
+users('patch', '/me', 'Update my profile', storefront, {
+	body: user.updateProfileSchema,
+	description: 'Use fullName or separate firstName and lastName. Phone is read-only. Send latitude and longitude together. Use null to clear optional fields. Profile address is independent of shipping addresses.',
+	example: { fullName: 'Aziza Karimova', email: 'aziza@example.com', gender: 'FEMALE', address: 'Toshkent, Chilonzor', latitude: 41.29, longitude: 69.21 },
+})
+users('get', '/me/addresses', 'List my addresses', storefront)
+users('post', '/me/addresses', 'Save an address', storefront, { body: user.addressSchema })
+users('patch', '/me/addresses/{id}', 'Update an address', storefront, { body: user.updateAddressSchema })
+users('delete', '/me/addresses/{id}', 'Delete an address', storefront)
+
+const wishlist = group('wishlist', 'Wishlist')
+wishlist('get', '', 'List my saved products, newest first', customer, {
+	query: paging, description: 'Returns visible products with savedAt, variants, images, ratings and pagination.',
+})
+wishlist('get', '/ids', 'Get all visible saved product IDs for the storefront', customer)
+wishlist('put', '/{productId}', 'Save a product to my wishlist', customer, {
+	description: 'No body required. Repeated saves preserve the original save date.',
+})
+wishlist('delete', '/{productId}', 'Remove a product from my wishlist', customer)
+wishlist('delete', '', 'Clear my entire wishlist including hidden products', customer)
 
 const basket = group('cart', 'Cart')
-basket('get', '', 'View my cart', signedIn)
-basket('post', '/items', 'Add a variant to my cart', signedIn, { body: cart.addItemSchema })
-basket('patch', '/items/{id}', 'Set cart item quantity', signedIn, { body: cart.updateItemSchema })
-basket('delete', '/items/{id}', 'Remove a cart item', signedIn)
-basket('delete', '', 'Clear my cart', signedIn)
+basket('get', '', 'View my cart', storefront)
+basket('post', '/items', 'Add a variant to my cart', storefront, { body: cart.addItemSchema })
+basket('patch', '/items/{id}', 'Set cart item quantity', storefront, { body: cart.updateItemSchema })
+basket('delete', '/items/{id}', 'Remove a cart item', storefront)
+basket('delete', '', 'Clear my cart', storefront)
 
 const orders = group('orders', 'Orders')
-orders('post', '/checkout', 'Create an order from my cart', signedIn, {
+orders('post', '/checkout', 'Create an order from my cart', storefront, {
 	body: order.checkoutSchema, example: { addressId: 1, customerPhone: '+998901234567', lang: 'uz' },
 })
-orders('get', '', 'List my orders', signedIn, { query: order.orderQuerySchema })
-orders('get', '/{id}', 'Get my order', signedIn)
-orders('patch', '/{id}/cancel', 'Cancel my order', signedIn)
-orders('get', '/admin', 'Filter all orders', staff, { query: order.adminOrderQuerySchema })
-orders('get', '/admin/{id}', 'Get an order', staff)
+orders('get', '', 'List my orders', storefront, { query: order.orderQuerySchema })
+orders('get', '/{id}', 'Get my order', storefront)
+orders('patch', '/{id}/cancel', 'Cancel my order', storefront)
+orders('get', '/admin', 'Filter all orders', orderViewer, { query: order.adminOrderQuerySchema })
+orders('get', '/admin/{id}', 'Get an order', orderViewer)
 orders('patch', '/admin/{id}/status', 'Change order status', staff, { body: order.updateOrderStatusSchema })
 
 const stock = group('inventory', 'Inventory')
@@ -164,6 +212,26 @@ stock('get', '/summary', 'Get inventory totals', staff, { query: inventory.inven
 stock('patch', '/{id}/adjust', 'Increase or decrease variant stock', staff, { body: inventory.adjustStockSchema })
 
 const management = group('admin', 'Administration')
+management('get', '/reviews', 'List reviews across products', staff, { query: reviewQuery })
+management('delete', '/reviews/{id}', 'Remove a review', staff)
+management('get', '/banners', 'List banners including drafts', staff)
+management('post', '/banners', 'Create a homepage banner', staff, {
+	body: bannerSchema, description: 'Defaults to inactive. Supply an HTTP(S) imageUrl or upload the image separately, then set isActive to true.',
+	example: { title: { uz: 'Tabiiy yog‘lar', en: 'Natural oils', ru: 'Натуральные масла' }, link: '/products', position: 0 },
+})
+management('patch', '/banners/{id}', 'Edit, reorder or publish a banner', staff, { body: editBannerSchema })
+management('put', '/banners/{id}/image', 'Upload or replace a banner image', staff, { body: imageUpload })
+management('delete', '/banners/{id}', 'Delete a banner', staff)
+management('post', '/admins', 'Create a regular admin', owner, {
+	body: admin.createAdminSchema,
+	example: { firstName: 'Ali', lastName: 'Karimov', email: 'ali@example.com', password: 'ReplaceWithUniquePassword!' },
+	description: 'Use a unique password of at least 8 characters and at most 72 bytes.',
+})
+management('get', '/admins', 'List regular admins', owner, { query: admin.listQuerySchema })
+management('patch', '/admins/{id}', 'Update a regular admin', owner, {
+	body: admin.updateAdminSchema, description: 'Provide at least one name, email or password field. Omit password to keep it unchanged.',
+})
+management('patch', '/admins/{id}/status', 'Activate or deactivate a regular admin', owner, { body: admin.updateCustomerStatusSchema })
 management('get', '/dashboard', 'Get dashboard metrics', staff, { query: admin.dashboardQuerySchema })
 management('get', '/categories', 'Search categories by activity status', staff, { query: admin.listQuerySchema })
 management('get', '/products', 'Search products by activity status', staff, { query: admin.listQuerySchema })
@@ -179,7 +247,7 @@ export const spec = {
 	openapi: '3.1.0',
 	info: {
 		title: 'Juvaz API', version: '1.0.0',
-		description: `${count} operations across ${tags.length} modules. Sign in with POST /api/auth/admin/login or verify a customer code at POST /api/auth/verify-otp, then paste the token into **Authorize** without the Bearer prefix. Admin operations require the ADMIN role. Try it out sends real requests to this server. Replace sample IDs with existing IDs.`,
+		description: `${count} operations across ${tags.length} modules. Sign in with POST /api/auth/admin/login or verify a customer code at POST /api/auth/verify-otp, then paste the token into **Authorize** without the Bearer prefix. ADMIN and SUPER_ADMIN can manage the store. Only SUPER_ADMIN can manage admin accounts. COURIER can read all dashboard orders, excluding customer email and account ID. Try it out sends real requests to this server. Replace sample IDs with existing IDs.`,
 	},
 	tags, paths,
 	components: {

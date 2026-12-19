@@ -1,4 +1,5 @@
 import bcrypt from 'bcrypt'
+import { dashboardRoles } from '../../common/roles.js'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import prisma from '../../config/db.js'
@@ -41,7 +42,7 @@ export const adminLogin = async (req, res) => {
 
 		if (
 			!user ||
-			user.role !== 'ADMIN' ||
+			!dashboardRoles.includes(user.role) ||
 			!user.isActive ||
 			!user.passwordHash ||
 			!(await bcrypt.compare(password, user.passwordHash))

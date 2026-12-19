@@ -8,7 +8,9 @@ import { errorHandler } from './src/common/middlewares/error.middleware.js'
 import adminRoutes from './src/modules/admin/admin.routes.js'
 import { bootstrapAdmin } from './src/modules/admin/bootstrap.js'
 import authRoutes from './src/modules/auth/auth.routes.js'
+import bannerRoutes from './src/modules/banners/banner.routes.js'
 import cartRoutes from './src/modules/cart/cart.routes.js'
+import wishlistRoutes from './src/modules/wishlist/wishlist.routes.js'
 import categoryRoutes from './src/modules/categories/category.routes.js'
 import inventoryRoutes from './src/modules/inventory/inventory.routes.js'
 import orderRoutes from './src/modules/orders/order.routes.js'
@@ -42,9 +44,11 @@ app.use(
 )
 
 app.use('/api/auth', authRoutes)
+app.use('/api/banners', bannerRoutes)
 app.use('/api/categories', categoryRoutes)
 app.use('/api/products', productRoutes)
 app.use('/api/cart', cartRoutes)
+app.use('/api/wishlist', wishlistRoutes)
 app.use('/api/users', userRoutes)
 app.use('/api/orders', orderRoutes)
 app.use('/api/inventory', inventoryRoutes)

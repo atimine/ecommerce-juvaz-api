@@ -1,10 +1,15 @@
+import { gallery } from '../../common/media.js'
 import { z } from 'zod'
+import bcrypt from 'bcrypt'
+import { publicFields } from '../auth/auth.controller.js'
 import prisma from '../../config/db.js'
 import {
 	listQuerySchema,
 	dashboardQuerySchema,
 	idSchema,
 	updateCustomerStatusSchema,
+	createAdminSchema,
+	updateAdminSchema,
 } from './admin.validation.js'
 
 export const getDashboard = async (req, res, next) => {
@@ -374,7 +379,7 @@ export const getAdminCategories = catalogList('category', {
 
 const productDetails = {
 	category: true,
-	variants: { orderBy: { id: 'asc' } },
+	variants: { orderBy: { id: 'asc' }, include: { images: gallery } },
 	images: { orderBy: [{ position: 'asc' }, { id: 'asc' }] },
 }
 
@@ -397,13 +402,15 @@ export const getAdminProduct = async (req, res, next) => {
 }
 
 // GET ALL CUSTOMERS
-export const getCustomers = async (req, res, next) => {
+const adminFields = { ...publicFields, isActive: true, createdAt: true, updatedAt: true }
+
+const listUsers = (role, select) => async (req, res, next) => {
 	try {
 		const { search, isActive, page, limit } = listQuerySchema.parse(
 			req.query,
 		)
 
-		const where = { role: 'CUSTOMER' }
+		const where = { role }
 
 		if (isActive !== undefined) {
 			where.isActive = isActive === 'true'
@@ -432,10 +439,10 @@ export const getCustomers = async (req, res, next) => {
 			}
 		}
 
-		const [customers, total] = await prisma.$transaction([
+		const [users, total] = await prisma.$transaction([
 			prisma.user.findMany({
 				where,
-				select: customerFields,
+				select,
 				orderBy: { id: 'desc' },
 				skip: (page - 1) * limit,
 				take: limit,
@@ -445,7 +452,7 @@ export const getCustomers = async (req, res, next) => {
 
 		res.json({
 			success: true,
-			data: customers,
+			data: users,
 			pagination: {
 				page,
 				limit,
@@ -457,6 +464,33 @@ export const getCustomers = async (req, res, next) => {
 		handleAdminError(error, res, next)
 	}
 }
+
+export const getCustomers = listUsers('CUSTOMER', customerFields)
+export const getAdmins = listUsers('ADMIN', adminFields)
+
+const writeAdmin = (schema, create = false) => async (req, res, next) => {
+	try {
+		const id = create ? undefined : idSchema.parse(req.params.id)
+		const { password, ...data } = schema.parse(req.body)
+		if (password) data.passwordHash = await bcrypt.hash(password, 12)
+		const admin = create
+			? await prisma.user.create({ data: { ...data, role: 'ADMIN' }, select: adminFields })
+			: await prisma.user.update({ where: { id, role: 'ADMIN' }, data, select: adminFields })
+		res.status(create ? 201 : 200).json({ success: true, data: admin })
+	} catch (error) {
+		if (error.code === 'P2002') {
+			return res.status(409).json({ success: false, message: 'Email already in use' })
+		}
+		if (error.code === 'P2025') {
+			return res.status(404).json({ success: false, message: 'Admin not found' })
+		}
+		handleAdminError(error, res, next)
+	}
+}
+
+export const createAdmin = writeAdmin(createAdminSchema, true)
+export const updateAdmin = writeAdmin(updateAdminSchema)
+export const updateAdminStatus = writeAdmin(updateCustomerStatusSchema)
 
 // GET SINGLE CUSTOMER
 export const getCustomer = async (req, res, next) => {

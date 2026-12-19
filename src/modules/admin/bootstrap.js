@@ -1,4 +1,5 @@
 import bcrypt from 'bcrypt'
+import { staffRoles } from '../../common/roles.js'
 import prisma from '../../config/db.js'
 import { adminSetupSchema } from '../auth/auth.controller.js'
 import { sendSchema } from '../auth/otp.js'
@@ -7,7 +8,7 @@ const adminSchema = adminSetupSchema.extend({
 	phone: sendSchema.shape.phone.optional(),
 })
 const findAdmin = db =>
-	db.user.findFirst({ where: { role: 'ADMIN' }, select: { id: true } })
+	db.user.findFirst({ where: { role: { in: staffRoles } }, select: { id: true } })
 
 export async function bootstrapAdmin(env = process.env) {
 	if (!env.ADMIN_PASSWORD) return
@@ -52,7 +53,7 @@ export async function bootstrapAdmin(env = process.env) {
 			throw new Error(
 				'Admin bootstrap email or phone already belongs to another account',
 			)
-		await tx.user.create({ data: { ...profile, passwordHash, role: 'ADMIN' } })
+		await tx.user.create({ data: { ...profile, passwordHash, role: 'SUPER_ADMIN' } })
 		return true
 	})
 	if (created) console.info('First admin created. Clear ADMIN_PASSWORD in .env.')

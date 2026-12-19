@@ -15,6 +15,11 @@ const publicFields = {
 	email: true,
 	phone: true,
 	phoneVerifiedAt: true,
+	gender: true,
+	address: true,
+	latitude: true,
+	longitude: true,
+	cart: { select: { items: { select: { quantity: true } } } },
 	role: true,
 	createdAt: true,
 }
@@ -33,7 +38,7 @@ const handleError = (error, res, next) => {
 	}
 
 	const errors = {
-		P2002: [409, 'Phone number already exists'],
+		P2002: [409, 'Email already in use'],
 		P2025: [404, 'Record not found'],
 		P2034: [409, 'Concurrent update. Please retry.'],
 	}
@@ -57,6 +62,16 @@ const addressNotFound = res => {
 	})
 }
 
+function profile({ cart, ...user }) {
+	const fullName = [user.firstName, user.lastName].filter(Boolean).join(' ') || null
+	return {
+		...user,
+		fullName,
+		isPhoneVerified: Boolean(user.phone && user.phoneVerifiedAt),
+		cartItemCount: cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0,
+	}
+}
+
 // GET PROFILE
 export const getProfile = async (req, res, next) => {
 	try {
@@ -72,7 +87,7 @@ export const getProfile = async (req, res, next) => {
 			})
 		}
 
-		res.json({ success: true, data: user })
+		res.json({ success: true, data: profile(user) })
 	} catch (error) {
 		handleError(error, res, next)
 	}
@@ -81,7 +96,17 @@ export const getProfile = async (req, res, next) => {
 // UPDATE PROFILE
 export const updateProfile = async (req, res, next) => {
 	try {
-		const data = updateProfileSchema.parse(req.body)
+		const { fullName, ...data } = updateProfileSchema.parse(req.body)
+		if (fullName) {
+			const [firstName, ...rest] = fullName.split(/\s+/)
+			data.firstName = firstName
+			data.lastName = rest.join(' ')
+		}
+		if (data.email !== undefined && req.user.role !== 'CUSTOMER') {
+			return res.status(403).json({ success: false, message: 'Only customers can edit their contact email here' })
+		}
+		if (data.email === '') data.email = null
+		if (data.address === '') data.address = null
 
 		const user = await prisma.user.update({
 			where: { id: req.user.id },
@@ -89,7 +114,7 @@ export const updateProfile = async (req, res, next) => {
 			select: publicFields,
 		})
 
-		res.json({ success: true, data: user })
+		res.json({ success: true, data: profile(user) })
 	} catch (error) {
 		handleError(error, res, next)
 	}

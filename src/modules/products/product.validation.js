@@ -9,11 +9,20 @@ const priceSchema = z
 		message: 'Price must have at most 2 decimal places',
 	})
 
+// PRODUCT IMAGE
+export const imageSchema = z.object({
+	url: z.string().url(),
+	alt: localizedString.optional(),
+	position: z.number().int().min(0).default(0),
+	isPrimary: z.boolean().default(false),
+})
+
 // CREATE VARIANT
 export const variantSchema = z
 	.object({
 		name: localizedString,
 		sku: z.string().trim().min(1),
+		images: z.array(imageSchema).refine(images => images.filter(i => i.isPrimary).length <= 1, 'Only one primary image').optional(),
 		price: priceSchema,
 		discountPrice: priceSchema.nullable().optional(),
 		stock: z.number().int().min(0).max(2147483647).default(0),
@@ -45,14 +54,6 @@ export const productSchema = z.object({
 	categoryId: z.number().int().positive(),
 	isActive: z.boolean().optional(),
 	isFeatured: z.boolean().optional(),
-})
-
-// PRODUCT IMAGE
-export const imageSchema = z.object({
-	url: z.string().url(),
-	alt: localizedString.optional(),
-	position: z.number().int().min(0).default(0),
-	isPrimary: z.boolean().default(false),
 })
 
 // CREATE PRODUCT

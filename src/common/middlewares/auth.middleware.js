@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken'
+import { staffRoles } from '../roles.js'
 import prisma from '../../config/db.js'
 
 export const authenticate = async (req, res, next) => {
@@ -52,8 +53,9 @@ export const authenticate = async (req, res, next) => {
 }
 
 export const authorize = (...roles) => {
+	const allowed = roles.includes('ADMIN') ? [...roles, ...staffRoles] : roles
 	return (req, res, next) => {
-		if (!req.user || !roles.includes(req.user.role)) {
+		if (!req.user || !allowed.includes(req.user.role)) {
 			return res.status(403).json({
 				success: false,
 				message: 'Access denied',

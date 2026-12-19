@@ -1,46 +1,16 @@
+import { testDatabase } from './database-helper.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
-import { readFile, readdir } from 'node:fs/promises'
-import { registerHooks } from 'node:module'
 import express from 'express'
-import pg from 'pg'
-import { PrismaPg } from '@prisma/adapter-pg'
-import { PrismaClient } from '@prisma/client'
 import 'dotenv/config'
 
 test('Customer OTP, admin passwords and replay protection', { skip: !process.env.OTP_TEST_DATABASE_URL }, async t => {
-	const connectionString = process.env.OTP_TEST_DATABASE_URL
-	const schema = 'otp_test_' + randomBytes(10).toString('hex')
-	const db = new pg.Client({ connectionString })
-	await db.connect()
-	await db.query('CREATE SCHEMA ' + schema)
-	const adapter = new PrismaPg({ connectionString, options: '-c search_path=' + schema }, { schema })
-	const prisma = new PrismaClient({ adapter })
-	t.after(async () => {
-		await prisma.$disconnect()
-		await db.query('DROP SCHEMA ' + schema + ' CASCADE')
-		await db.end()
-	})
-	await db.query('SET search_path TO ' + schema)
-	for (const folder of (await readdir('prisma/migrations')).sort()) {
-		if (/^\d+_/.test(folder)) await db.query(await readFile('prisma/migrations/' + folder + '/migration.sql', 'utf8'))
-	}
-	assert.equal((await prisma.$queryRaw`SELECT current_schema() AS name`)[0].name, schema)
-	globalThis.otpTestClient = prisma
-	const hooks = registerHooks({
-		load(url, context, next) {
-			if (url.endsWith('/src/config/db.js')) {
-				return { format: 'module', shortCircuit: true, source: 'export default globalThis.otpTestClient' }
-			}
-			return next(url, context)
-		},
-	})
+	const prisma = await testDatabase(t)
 	const { default: routes } = await import('../src/modules/auth/auth.routes.js')
+	const { default: adminRoutes } = await import('../src/modules/admin/admin.routes.js')
 	const { bootstrapAdmin } = await import('../src/modules/admin/bootstrap.js')
-	hooks.deregister()
-	delete globalThis.otpTestClient
 	Object.assign(process.env, {
 		NODE_ENV: 'test', SMS_MOCK: 'false', ESKIZ_TEST_MODE: 'false', ESKIZ_AUTH_URL: '', ESKIZ_SEND_URL: '',
 		ESKIZ_EMAIL: 'test', ESKIZ_PASSWORD: 'fake', ESKIZ_FROM: 'test',
@@ -48,6 +18,7 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 	})
 	const app = express()
 	app.use(express.json(), routes)
+	app.use('/admin', adminRoutes)
 	const server = app.listen(0, '127.0.0.1')
 	t.after(() => server.close())
 	await once(server, 'listening')
@@ -106,10 +77,10 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 	const config = { ADMIN_EMAIL: credentials.email, ADMIN_PASSWORD: credentials.password, ADMIN_PHONE: adminPhone }
 	await bootstrapAdmin({})
 	await assert.rejects(bootstrapAdmin({ ...config, ADMIN_EMAIL: 'customer@example.com' }), /already belongs/)
-	assert.equal(await prisma.user.count({ where: { role: 'ADMIN' } }), 0)
+	assert.equal(await prisma.user.count({ where: { role: 'SUPER_ADMIN' } }), 0)
 	await Promise.all([bootstrapAdmin(config), bootstrapAdmin(config)])
-	assert.equal(await prisma.user.count({ where: { role: 'ADMIN' } }), 1)
-	const admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } })
+	assert.equal(await prisma.user.count({ where: { role: 'SUPER_ADMIN' } }), 1)
+	const admin = await prisma.user.findFirst({ where: { role: 'SUPER_ADMIN' } })
 	assert.equal(admin.phoneVerifiedAt, null)
 	await bootstrapAdmin({ ...config, ADMIN_PASSWORD: 'ChangedPassword' })
 	assert.equal((await prisma.user.findUnique({ where: { id: account.id } })).role, 'CUSTOMER')
@@ -117,7 +88,53 @@ test('Customer OTP, admin passwords and replay protection', { skip: !process.env
 	assert.equal((await post('admin/login', { ...credentials, email: account.email })).status, 401)
 	const login = await post('admin/login', credentials)
 	assert.ok(login.token)
-	assert.equal(login.user.role, 'ADMIN')
+	assert.equal(login.user.role, 'SUPER_ADMIN')
+	await t.test('Only the owner can manage regular admins', async () => {
+		async function manage(method, path, token, body) {
+			const response = await request('http://127.0.0.1:' + server.address().port + '/admin/' + path, {
+				method, body: JSON.stringify(body),
+				headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+			})
+			const result = await response.json()
+			assert.ok(!JSON.stringify(result).includes('passwordHash'))
+			return { status: response.status, ...result }
+		}
+		const staff = { firstName: 'Ali', lastName: 'Karimov', email: 'staff@example.com', password: 'StaffExample123' }
+		const create = data => manage('POST', 'admins', login.token, data)
+		assert.equal((await create({ ...staff, role: 'SUPER_ADMIN' })).status, 400)
+		const created = await create(staff)
+		assert.equal(created.status, 201)
+		assert.equal(created.data.role, 'ADMIN')
+		assert.equal((await create(staff)).status, 409)
+		const path = 'admins/' + created.data.id
+		const patch = (path, data) => manage('PATCH', path, login.token, data)
+		assert.equal((await patch(path, { role: 'SUPER_ADMIN' })).status, 400)
+		assert.equal((await patch(path, { firstName: 'Alim' })).data.firstName, 'Alim')
+		assert.equal((await patch('admins/' + admin.id + '/status', { isActive: false })).status, 404)
+		assert.equal((await patch('admins/' + customer.user.id, { firstName: 'Test' })).status, 404)
+		const list = await manage('GET', 'admins?search=Alim', login.token)
+		assert.deepEqual(list.data.map(u => u.id), [created.data.id])
+		const signIn = () => post('admin/login', { email: staff.email, password: staff.password })
+		const regular = await signIn()
+		assert.equal(regular.user.role, 'ADMIN')
+		for (const token of [regular.token, customer.token]) {
+			assert.equal((await manage('GET', 'admins', token)).status, 403)
+			assert.equal((await manage('POST', 'admins', token, staff)).status, 403)
+			assert.equal((await manage('PATCH', path, token, staff)).status, 403)
+			assert.equal((await manage('PATCH', path + '/status', token, { isActive: false })).status, 403)
+		}
+		for (const token of [regular.token, login.token]) {
+			assert.equal((await manage('GET', 'customers', token)).status, 200)
+		}
+		assert.equal((await patch(path + '/status', { isActive: false })).data.isActive, false)
+		assert.equal((await manage('GET', 'customers', regular.token)).status, 401)
+		assert.equal((await signIn()).status, 401)
+		assert.equal((await patch(path + '/status', { isActive: true })).data.isActive, true)
+		assert.equal((await patch(path, { password: 'UpdatedPassword123' })).status, 200)
+		assert.equal((await signIn()).status, 401)
+		staff.password = 'UpdatedPassword123'
+		assert.ok((await signIn()).token)
+	})
 	const sendAdmin = () => post('send-otp', { phone: adminPhone })
 	const count = messages.length
 	assert.equal((await sendAdmin()).status, 403)

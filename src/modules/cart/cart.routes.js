@@ -8,11 +8,11 @@ import {
 	updateItem,
 } from './cart.controller.js'
 
-import { authenticate } from '../../common/middlewares/auth.middleware.js'
+import { authenticate, authorize } from '../../common/middlewares/auth.middleware.js'
 
 const router = Router()
 
-router.use(authenticate)
+router.use(authenticate, authorize('CUSTOMER', 'ADMIN'))
 
 router.get('/', getCart)
 router.post('/items', addItem)
