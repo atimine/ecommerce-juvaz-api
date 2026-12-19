@@ -21,7 +21,7 @@ import {
 const router = Router()
 
 router.get('/', getProducts)
-router.get('/:id', getProduct)
+router.get('/:slug', getProduct)
 
 router.post('/', authenticate, authorize('ADMIN'), createProduct)
 router.post('/:id/variants', authenticate, authorize('ADMIN'), createVariant)

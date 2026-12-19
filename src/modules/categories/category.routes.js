@@ -16,7 +16,7 @@ import {
 const router = Router()
 
 router.get('/', getCategories)
-router.get('/:id', getCategory)
+router.get('/:slug', getCategory)
 
 router.post('/', authenticate, authorize('ADMIN'), createCategory)
 router.patch('/:id', authenticate, authorize('ADMIN'), updateCategory)

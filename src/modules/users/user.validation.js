@@ -6,11 +6,6 @@ export const updateProfileSchema = z
 	.object({
 		firstName: z.string().trim().min(2).max(100).optional(),
 		lastName: z.string().trim().min(2).max(100).optional(),
-		phone: z
-			.string()
-			.regex(/^\+[1-9]\d{7,14}$/)
-			.nullable()
-			.optional(),
 	})
 	.strict()
 

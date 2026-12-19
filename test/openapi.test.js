@@ -20,6 +20,8 @@ test('Swagger serves local assets and covers every mounted API operation', async
 	t.mock.method(express.application, 'listen', function () {
 		server = listen.call(this, 0, '127.0.0.1')
 	})
+	// Never provision accounts from local credentials during documentation tests.
+	process.env.ADMIN_PASSWORD = ''
 	await import('../app.js')
 	t.after(() => server.close())
 	if (!server.listening) await once(server, 'listening')
@@ -36,9 +38,10 @@ test('Swagger serves local assets and covers every mounted API operation', async
 	const actual = []
 	for (const [path, operations] of Object.entries(paths)) {
 		for (const [method, operation] of Object.entries(operations)) {
-			actual.push(method + ' ' + path)
+			const url = (operation.servers?.[0].url ?? '') + path
+			actual.push(method + ' ' + url)
 			if (operation.security.length) {
-				const response = await fetch(base + path.replace(/\{\w+\}/g, '1'), { method: method.toUpperCase() })
+				const response = await fetch(base + url.replace(/\{\w+\}/g, '1'), { method: method.toUpperCase() })
 				assert.equal(response.status, 401, method + ' ' + path)
 			}
 		}

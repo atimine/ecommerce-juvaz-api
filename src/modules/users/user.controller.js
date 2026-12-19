@@ -14,6 +14,7 @@ const publicFields = {
 	lastName: true,
 	email: true,
 	phone: true,
+	phoneVerifiedAt: true,
 	role: true,
 	createdAt: true,
 }

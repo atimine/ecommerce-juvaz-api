@@ -56,10 +56,10 @@ export const getCategories = async (req, res, next) => {
 // GET ONE
 export const getCategory = async (req, res, next) => {
 	try {
-		const id = z.coerce.number().int().positive().parse(req.params.id)
+		const slug = schema.shape.slug.parse(req.params.slug)
 
 		const category = await prisma.category.findFirst({
-			where: { id, isActive: true },
+			where: { slug, isActive: true },
 		})
 
 		if (!category) {

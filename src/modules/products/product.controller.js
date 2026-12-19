@@ -6,6 +6,7 @@ import { z } from 'zod'
 import prisma from '../../config/db.js'
 import {
 	createProductSchema,
+	productSchema,
 	variantSchema,
 	updateVariantSchema,
 	productQuerySchema,
@@ -141,10 +142,10 @@ export const getProducts = async (req, res, next) => {
 // GET SINGLE PRODUCT
 export const getProduct = async (req, res, next) => {
 	try {
-		const id = idSchema.parse(req.params.id)
+		const slug = productSchema.shape.slug.parse(req.params.slug)
 
 		const product = await prisma.product.findFirst({
-			where: { id, ...publicFilter },
+			where: { slug, ...publicFilter },
 			include: publicInclude,
 		})
 

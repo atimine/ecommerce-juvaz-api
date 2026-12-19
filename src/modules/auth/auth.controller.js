@@ -8,17 +8,17 @@ const passwordSchema = z
 	.min(8)
 	.refine(value => Buffer.byteLength(value) <= 72)
 
-export const loginSchema = z.object({
+export const loginSchema = z.strictObject({
 	email: z.string().email().trim().toLowerCase(),
 	password: passwordSchema,
 })
 
-export const registerSchema = loginSchema.extend({
+export const adminSetupSchema = loginSchema.extend({
 	firstName: z.string().trim().min(2).max(100),
 	lastName: z.string().trim().min(2).max(100),
 })
 
-const publicFields = {
+export const publicFields = {
 	id: true,
 	firstName: true,
 	lastName: true,
@@ -26,48 +26,12 @@ const publicFields = {
 	role: true,
 }
 
-export const register = async (req, res) => {
-	try {
-		const data = registerSchema.parse(req.body)
+export const signSession = userId => jwt.sign({ userId }, process.env.JWT_SECRET, {
+	algorithm: 'HS256',
+	expiresIn: process.env.JWT_EXPIRES_IN || '1d',
+})
 
-		const passwordHash = await bcrypt.hash(data.password, 12)
-
-		const user = await prisma.user.create({
-			data: {
-				firstName: data.firstName,
-				lastName: data.lastName,
-				email: data.email,
-				passwordHash,
-			},
-			select: publicFields,
-		})
-
-		return res.status(201).json({
-			success: true,
-			user,
-		})
-	} catch (error) {
-		if (error instanceof z.ZodError) {
-			return res.status(400).json({
-				message: 'Validation failed',
-				errors: error.issues,
-			})
-		}
-
-		if (error.code === 'P2002') {
-			return res.status(409).json({
-				message: 'Email already registered',
-			})
-		}
-
-		console.error(error)
-		return res.status(500).json({
-			message: 'Internal server error',
-		})
-	}
-}
-
-export const login = async (req, res) => {
+export const adminLogin = async (req, res) => {
 	try {
 		const { email, password } = loginSchema.parse(req.body)
 
@@ -77,7 +41,9 @@ export const login = async (req, res) => {
 
 		if (
 			!user ||
+			user.role !== 'ADMIN' ||
 			!user.isActive ||
+			!user.passwordHash ||
 			!(await bcrypt.compare(password, user.passwordHash))
 		) {
 			return res.status(401).json({
@@ -85,10 +51,7 @@ export const login = async (req, res) => {
 			})
 		}
 
-		const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, {
-			algorithm: 'HS256',
-			expiresIn: process.env.JWT_EXPIRES_IN || '1d',
-		})
+		const token = signSession(user.id)
 
 		return res.json({
 			success: true,

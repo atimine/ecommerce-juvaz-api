@@ -4,6 +4,8 @@ Updated 2026-12-18. Admin variant creation and updates are implemented.
 
 ## API documentation
 
+Public detail requests use slugs at `GET /api/categories/:slug` and `GET /api/products/:slug`. Admin lookups and writes continue to use numeric IDs.
+
 Run npm start and open /api-docs/ on the API server. The OpenAPI document is at /api-docs.json. Update src/openapi.js when adding routes and run node --test test/openapi.test.js to check coverage.
 
 ## Scope and decisions
@@ -20,15 +22,23 @@ Juvaz is an Uzbek natural oils store. This repository covers storefront and admi
 
 - Root entry point is `app.js`. Use `npm run dev` or `npm start`. The intended local port is 3000. The code falls back to 5000 without `PORT`.
 - Prisma connects through `src/config/db.js`. Schema and migrations live in `prisma/`. Validate with `npx prisma validate --config prisma7.config.ts`.
-- Environment keys include `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN` and `PORT`. Keep actual values in the local ignored environment file. The example file was empty at review.
+- Copy missing keys from `.env.example` into the ignored `.env`. Use a strong random JWT secret. Configure Eskiz credentials, sender and approved message template with a `{code}` placeholder. Restart the API after editing the environment.
+
+### SMS sign-in
+
+- Apply migrations with `npx prisma migrate deploy --config prisma7.config.ts` and regenerate the client with `npx prisma generate --config prisma7.config.ts`.
+- POST `/api/auth/send-otp` with a phone in +998XXXXXXXXX format. POST `/api/auth/verify-otp` with the same phone and six-digit code as a string. Successful verification signs in an active customer or creates a customer with optional names and returns a JWT. Existing records without a verified phone need manual ownership review before access.
+- Admins use POST `/api/auth/admin/login` with email and password only. Both roles use GET `/api/auth/me`.
+- Codes expire after 120 seconds or five incorrect attempts. Sending a new code after the 60-second cooldown invalidates previous codes. SMS requests are limited to five per IP per 15 minutes per process.
+- Set `OTP_TEST_DATABASE_URL` to a test PostgreSQL connection and run `node --test` to include the OTP integration test. It creates and removes an isolated schema and mocks Eskiz.
 
 ## Implemented baseline
 
-47 registered business routes across eight modules and 10 Prisma models. Admin operations are distributed across modules. Route counts indicate implementation, not test coverage.
+48 registered business routes across eight modules and 11 Prisma models. Admin operations are distributed across modules. Route counts indicate implementation, not test coverage.
 
 | API prefix | Routes | Current functionality |
 | --- | ---: | --- |
-| `/api/auth` | 3 | Email/password registration and login, JWT identity, active account checks |
+| `/api/auth` | 4 | Admin password login, customer SMS login, JWT identity |
 | `/api/users` | 6 | Profile, address CRUD and default address selection |
 | `/api/categories` | 5 | Public reads, admin writes, parent link on creation, soft deletion |
 | `/api/products` | 10 | Catalog, filters, variant creation and updates, admin edits, soft deletion and image operations |
@@ -49,6 +59,8 @@ All routes below require an active `ADMIN` account via the shared authentication
 ### Business rules to preserve
 
 - Current roles are `CUSTOMER` and `ADMIN`. Authentication rechecks account status on each request.
+- On first startup set ADMIN_EMAIL and ADMIN_PASSWORD in .env to create the first admin. ADMIN_FIRST_NAME and ADMIN_LAST_NAME default to Juvaz and Admin. Optional ADMIN_PHONE uses +998 followed by nine digits. Admin phones are for contact only.
+- Clear ADMIN_PASSWORD after setup to disable provisioning if all admins are later deleted. Any existing admin, including a disabled one, skips provisioning. Conflicting customer email or phone stops startup without promoting the customer.
 - Category and product names/descriptions, variant names and image alt text use JSONB. Use `src/common/validators/localization.js`. Submitted translation objects require `uz`, `en` and `ru`. PATCH replaces an object. Reads return all languages. Older records can be English-only.
 - Use Decimal for money. Checkout currently uses UZS, cash on delivery and zero delivery fee. Paid revenue only counts recorded paid orders. Delivery status alone does not mark an order paid.
 - Carts allow up to 100 units per variant and do not reserve stock. Checkout validates address ownership, recalculates totals, deducts stock and clears the cart transactionally. Order items store localized string snapshots.
@@ -59,7 +71,7 @@ All routes below require an active `ADMIN` account via the shared authentication
 
 1. After variant management, prioritize product specifications, SEO fields and configurable bulk discounts. The specification proposes 0%, 10%, 15%, 20% and 25% starting at 1, 5, 10, 20 and 50 units. Clarify quantity grouping and discount stacking before implementation.
 2. Review the need for bundles, stock movement history, Excel reports, moderated reviews, banners, contact messages, consultations and administrator management. These are candidates, not approved launch commitments.
-3. Confirm phone OTP, refresh tokens, customer scoring, courier roles and API versioning before changing existing contracts.
+3. Confirm refresh tokens, customer scoring, courier roles and API versioning before changing existing contracts.
 4. Align frontend and backend contracts before integration. The reviewed dashboard build used mock data. Login paths, response envelopes, order actions, product volumes, translation shapes, PUT vs PATCH and multi-image uploads differed. Recheck the deployed build before making compatibility changes.
-5. Known gaps include multiple primary images allowed at product creation, inconsistent integer bounds, differing inactive-stock filters, missing JSON 404 handling and an empty environment template. A PostgreSQL driver deprecation warning appeared during checks.
+5. Known gaps include multiple primary images allowed at product creation, inconsistent integer bounds, differing inactive-stock filters and missing JSON 404 handling. A PostgreSQL driver deprecation warning appeared during checks.
 6. Comprehensive automated tests, production hardening and deployment remain outstanding. Prior targeted admin checks passed with temporary records rolled back. No full end-to-end or load test has been completed.
